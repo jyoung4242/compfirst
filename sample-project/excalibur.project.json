@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "name": "compfirst-sample-arena",
+  "excaliburVersion": "0.30.x",
+  "entryScene": "scene:arena_01",
+  "recipesDir": "recipes",
+  "snippetsDir": "snippets",
+  "assetsDir": "assets"
+}

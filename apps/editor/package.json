@@ -1,0 +1,22 @@
+{
+  "name": "@compfirst/editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@compfirst/adapters": "workspace:*",
+    "@compfirst/core": "workspace:*",
+    "excalibur": "^1.0.1",
+    "fflate": "^0.8.4",
+    "lit": "^3.2.1",
+    "monaco-editor": "^0.58.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "id": "tilemap:stone_floor",
+  "kind": "tilemap",
+  "name": "Stone Floor",
+  "metrics": {
+    "tileWidth": 16,
+    "tileHeight": 16,
+    "columns": 20,
+    "rows": 12
+  },
+  "graphicsRef": "assets/tilesets/stone_tiles.png",
+  "layers": [
+    {
+      "id": "ground",
+      "name": "Ground",
+      "zIndex": -10,
+      "visible": true,
+      "cells": [0, 0, 1, 1, 0, 0]
+    }
+  ],
+  "intGrid": {
+    "solid": {
+      "name": "Collision",
+      "values": [0, 0, 1, 1, 0, 0],
+      "legend": { "0": "walkable", "1": "solid" }
+    }
+  },
+  "exportedPorts": {
+    "bounds": { "x": 0, "y": 0, "width": 320, "height": 192 },
+    "solidCells": [{ "x": 2, "y": 0 }, { "x": 3, "y": 0 }],
+    "spawnAnchors": {
+      "playerStart": { "x": 64, "y": 96 },
+      "doorNorth": { "x": 160, "y": 16 }
+    }
+  },
+  "ports": {
+    "bounds": { "type": "rect" },
+    "solidCells": { "type": "vec2[]" },
+    "spawnAnchors": { "type": "record<vec2>" }
+  }
+}

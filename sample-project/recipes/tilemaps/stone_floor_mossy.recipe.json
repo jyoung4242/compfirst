@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "tilemap:stone_floor_mossy",
+  "kind": "tilemap",
+  "name": "Mossy Stone Floor",
+  "extends": "tilemap:stone_floor",
+  "graphicsRef": "assets/tilesets/stone_mossy_tiles.png",
+  "tags": ["variant", "mossy"]
+}

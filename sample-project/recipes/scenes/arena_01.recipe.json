@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "scene:arena_01",
+  "kind": "scene",
+  "name": "Arena 01",
+  "backgroundColor": "#1b1f2a",
+  "camera": {
+    "mode": "follow",
+    "initial": {
+      "pos": { "x": 160, "y": 96 },
+      "zoom": 2,
+      "rotation": 0
+    },
+    "strategies": [
+      { "type": "elasticToActor", "targetSlotId": "player", "elasticity": 0.12, "friction": 0.25 },
+      { "type": "limitCameraBounds", "boundsPortRef": "tilemap:tm_floor.bounds" }
+    ]
+  },
+  "lifecycle": {
+    "onInitialize": "arena_01.init"
+  },
+  "layers": {
+    "ground": { "id": "ground", "kind": "tilemap", "zIndex": -10, "visible": true },
+    "actors": { "id": "actors", "kind": "entity", "zIndex": 0, "visible": true }
+  },
+  "tilemapAttachments": [
+    {
+      "id": "tm_floor",
+      "groupRef": "tilemap:stone_floor_mossy",
+      "layer": "ground",
+      "offset": { "x": 0, "y": 0 },
+      "zIndex": -10,
+      "collisionMode": "solid"
+    }
+  ],
+  "slots": {
+    "player": {
+      "id": "player",
+      "entityRef": "entity:player",
+      "layer": "actors",
+      "overrides": {
+        "transform.pos": { "x": 64, "y": 96 },
+        "props.speed": 180
+      }
+    },
+    "door_north": {
+      "id": "door_north",
+      "entityRef": "entity:door",
+      "layer": "actors",
+      "overrides": {
+        "transform.pos": { "x": 160, "y": 16 }
+      }
+    }
+  }
+}

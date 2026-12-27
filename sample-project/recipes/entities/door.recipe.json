@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "entity:door",
+  "kind": "entity",
+  "name": "Arena Door",
+  "extends": "entity:actor_base",
+  "preset": "Actor",
+  "collider": {
+    "shape": "box",
+    "width": 32,
+    "height": 16
+  },
+  "props": {
+    "locked": false,
+    "targetScene": "scene:arena_01"
+  }
+}

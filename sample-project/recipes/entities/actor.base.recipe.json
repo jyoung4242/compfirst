@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "entity:actor_base",
+  "kind": "entity",
+  "name": "Actor Base",
+  "preset": "Actor",
+  "transform": {
+    "pos": { "x": 0, "y": 0 },
+    "rotation": 0,
+    "scale": { "x": 1, "y": 1 },
+    "anchor": { "x": 0.5, "y": 0.5 }
+  },
+  "collider": {
+    "shape": "box",
+    "width": 16,
+    "height": 16
+  },
+  "components": {},
+  "props": {
+    "solid": true
+  },
+  "ports": {
+    "transform": { "type": "transform", "description": "Actor world transform" },
+    "collider": { "type": "collider", "description": "Actor collision bounds" }
+  }
+}

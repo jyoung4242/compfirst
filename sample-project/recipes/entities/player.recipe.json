@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "entity:player",
+  "kind": "entity",
+  "name": "Player",
+  "extends": "entity:actor_base",
+  "preset": "Actor",
+  "collider": {
+    "shape": "box",
+    "width": 14,
+    "height": 22
+  },
+  "graphicsRef": "assets/sprites/player.png",
+  "components": {
+    "controller": {
+      "type": "snippet",
+      "props": { "enabled": true }
+    }
+  },
+  "props": {
+    "hp": 100,
+    "speed": 160
+  },
+  "snippetRef": {
+    "path": "snippets/player_controller.snippet.ts",
+    "className": "PlayerController",
+    "expectedHash": "a93ae47a6755cc062946da9205d69db2554940513f1f0fe361798938f45d50bb"
+  }
+}

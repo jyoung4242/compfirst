@@ -1,0 +1,23 @@
+{
+  "name": "compfirst",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.1.4",
+  "scripts": {
+    "dev:editor": "pnpm --filter @compfirst/editor dev",
+    "build:editor": "pnpm --filter @compfirst/editor build",
+    "test": "vitest run",
+    "test:core": "vitest run --project core",
+    "test:adapters": "vitest run --project adapters",
+    "test:shell": "vitest run --project shell",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/adapters/tsconfig.json --noEmit && tsc -p apps/editor/tsconfig.json --noEmit && tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "fflate": "^0.8.4",
+    "jsdom": "^26.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "^3.2.0"
+  }
+}
