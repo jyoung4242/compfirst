@@ -1,4 +1,5 @@
 - flesh out components
 - set new defaults
 - establish scene management
-- establish animation workflows
+- zip project export
+- persistence

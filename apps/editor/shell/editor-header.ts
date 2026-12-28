@@ -1,8 +1,8 @@
-import { LitElement, css, html, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import type { PlayModeState } from '../store/store.js';
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import type { PlayModeState } from "../store/store.js";
 
-@customElement('editor-header')
+@customElement("editor-header")
 export class EditorHeader extends LitElement {
   static override styles = css`
     :host {
@@ -39,6 +39,22 @@ export class EditorHeader extends LitElement {
     .breadcrumb .project {
       color: var(--text-primary, #e6eaf2);
       font-weight: 600;
+    }
+
+    select {
+      height: 26px;
+      max-width: 220px;
+      border: 1px solid var(--border-subtle, #2a3142);
+      border-radius: 5px;
+      background: var(--bg-control, #232836);
+      color: var(--text-primary, #e6eaf2);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    select:disabled {
+      opacity: 0.5;
+      cursor: default;
     }
 
     .btn {
@@ -83,9 +99,10 @@ export class EditorHeader extends LitElement {
     }
   `;
 
-  @property({ type: String }) projectName = 'untitled-project';
-  @property({ type: String }) activeSceneId = '';
-  @property({ type: String }) playMode: PlayModeState = 'stopped';
+  @property({ type: String }) projectName = "untitled-project";
+  @property({ type: String }) activeSceneId = "";
+  @property({ attribute: false }) scenes: ReadonlyArray<{ id: string; name?: string | undefined }> = [];
+  @property({ type: String }) playMode: PlayModeState = "stopped";
   @property({ type: Number }) dirtyCount = 0;
   @property({ type: Boolean }) canUndo = false;
   @property({ type: Boolean }) canRedo = false;
@@ -96,30 +113,60 @@ export class EditorHeader extends LitElement {
     return html`
       <div class="group breadcrumb" data-region="breadcrumb">
         <span class="project">${this.projectName}</span>
-        ${this.activeSceneId
-          ? html`<span>/</span><span>${this.activeSceneId}</span>`
-          : nothing}
+        ${this.scenes.length > 0
+          ? html`<span>/</span>
+              <select
+                aria-label="Active scene"
+                data-action="select-scene"
+                ?disabled=${this.playMode !== "stopped"}
+                @change=${(event: Event) => {
+                  const select = event.target as HTMLSelectElement;
+                  this.dispatchEvent(
+                    new CustomEvent("scene-change", { detail: { sceneId: select.value }, bubbles: true, composed: true }),
+                  );
+                  select.blur();
+                }}
+              >
+                ${this.scenes.map(
+                  scene => html`
+                    <option value=${scene.id} ?selected=${scene.id === this.activeSceneId}>${scene.name ?? scene.id}</option>
+                  `,
+                )}
+              </select>`
+          : this.activeSceneId
+            ? html`<span>/</span><span>${this.activeSceneId}</span>`
+            : nothing}
+        <button
+          class="btn"
+          data-action="new-scene"
+          ?disabled=${this.playMode !== "stopped"}
+          @click=${() => this.dispatchEvent(new CustomEvent("scene-create", { bubbles: true, composed: true }))}
+        >
+          New Scene
+        </button>
       </div>
 
       <div class="group" data-region="transport">
         <button
-          class="btn ${this.playMode === 'playing' ? 'active' : ''}"
+          class="btn ${this.playMode === "playing" ? "active" : ""}"
           data-action="play"
-          @click=${() => this.dispatchEvent(new CustomEvent('play-mode-change', { detail: { mode: 'playing' }, bubbles: true, composed: true }))}
+          @click=${() =>
+            this.dispatchEvent(new CustomEvent("play-mode-change", { detail: { mode: "playing" }, bubbles: true, composed: true }))}
         >
           Play
         </button>
         <button
-          class="btn ${this.playMode === 'paused' ? 'active' : ''}"
+          class="btn ${this.playMode === "paused" ? "active" : ""}"
           data-action="pause"
-          @click=${() => this.dispatchEvent(new CustomEvent('play-mode-change', { detail: { mode: 'paused' }, bubbles: true, composed: true }))}
+          @click=${() =>
+            this.dispatchEvent(new CustomEvent("play-mode-change", { detail: { mode: "paused" }, bubbles: true, composed: true }))}
         >
           Pause
         </button>
         <button
           class="btn"
           data-action="reset"
-          @click=${() => this.dispatchEvent(new CustomEvent('play-mode-reset', { bubbles: true, composed: true }))}
+          @click=${() => this.dispatchEvent(new CustomEvent("play-mode-reset", { bubbles: true, composed: true }))}
         >
           Reset
         </button>
@@ -131,7 +178,7 @@ export class EditorHeader extends LitElement {
           data-action="undo"
           title="Undo (Ctrl+Z)"
           ?disabled=${!this.canUndo}
-          @click=${() => this.dispatchEvent(new CustomEvent('editor-undo', { bubbles: true, composed: true }))}
+          @click=${() => this.dispatchEvent(new CustomEvent("editor-undo", { bubbles: true, composed: true }))}
         >
           Undo
         </button>
@@ -140,18 +187,16 @@ export class EditorHeader extends LitElement {
           data-action="redo"
           title="Redo (Ctrl+Shift+Z)"
           ?disabled=${!this.canRedo}
-          @click=${() => this.dispatchEvent(new CustomEvent('editor-redo', { bubbles: true, composed: true }))}
+          @click=${() => this.dispatchEvent(new CustomEvent("editor-redo", { bubbles: true, composed: true }))}
         >
           Redo
         </button>
-        ${this.dirtyCount > 0
-          ? html`<span class="dirty-pill" data-testid="header-dirty">${this.dirtyCount} unsaved</span>`
-          : nothing}
+        ${this.dirtyCount > 0 ? html`<span class="dirty-pill" data-testid="header-dirty">${this.dirtyCount} unsaved</span>` : nothing}
         <button
           class="btn"
           data-action="save"
           ?disabled=${this.dirtyCount === 0}
-          @click=${() => this.dispatchEvent(new CustomEvent('project-save', { bubbles: true, composed: true }))}
+          @click=${() => this.dispatchEvent(new CustomEvent("project-save", { bubbles: true, composed: true }))}
         >
           Save
         </button>
@@ -159,9 +204,9 @@ export class EditorHeader extends LitElement {
           class="btn"
           data-action="export"
           ?disabled=${!this.canExport || this.exportBusy}
-          @click=${() => this.dispatchEvent(new CustomEvent('project-export', { bubbles: true, composed: true }))}
+          @click=${() => this.dispatchEvent(new CustomEvent("project-export", { bubbles: true, composed: true }))}
         >
-          ${this.exportBusy ? 'Exporting…' : 'Export ZIP'}
+          ${this.exportBusy ? "Exporting…" : "Export ZIP"}
         </button>
         <span class="update-slot" title="Auto-updater arrives in Phase 6">v0.0</span>
       </div>

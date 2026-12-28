@@ -320,6 +320,57 @@ export class EditorStore {
     }
   }
 
+  /** Registers an empty scene, marks it unsaved and makes it active. */
+  createScene(rawName: string): string {
+    const name = rawName.trim();
+    if (!name) throw new Error("Scene name cannot be empty.");
+    const baseSlug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]+/g, "_")
+        .replace(/^[_\-.]+|[_\-.]+$/g, "") || "scene";
+    const usedPaths = new Set(Object.values(this.projectState.recipePaths));
+    let suffix = 1;
+    let recipeId: string;
+    let recipePath: string;
+    while (true) {
+      const slug = suffix === 1 ? baseSlug : `${baseSlug}_${suffix}`;
+      recipeId = `scene:${slug}`;
+      recipePath = normalizeRecipePath(`recipes/scenes/${slug}.recipe.json`);
+      if (!this.projectState.registry.has(recipeId) && !usedPaths.has(recipePath)) break;
+      suffix += 1;
+    }
+
+    const validated = validateRecipe({
+      schemaVersion: 1,
+      id: recipeId,
+      kind: "scene",
+      name,
+      camera: { mode: "fixed", initial: { pos: { x: 0, y: 0 }, zoom: 1, rotation: 0 }, strategies: [] },
+      tilemapAttachments: [],
+      layers: {
+        ground: { id: "ground", kind: "tilemap", zIndex: 0, visible: true },
+        actors: { id: "actors", kind: "entity", zIndex: 10, visible: true },
+      },
+      slots: {},
+    });
+    if (!validated.ok || !validated.data) {
+      throw new Error(`Cannot create scene recipe "${recipeId}": it failed validation.`);
+    }
+    const registered = this.projectState.registry.register(validated.data);
+    if (!registered.ok) {
+      throw new Error(registered.diagnostics[0]?.message ?? `Cannot create scene recipe "${recipeId}".`);
+    }
+    this.projectState = {
+      ...this.projectState,
+      recipePaths: { ...this.projectState.recipePaths, [recipeId]: recipePath },
+    };
+    this.markRecipeDirty(recipeId, true);
+    this.revalidateRegistryDiagnostics();
+    this.setActiveScene(recipeId);
+    return recipeId;
+  }
+
   getSceneRaw(sceneId: string): SceneRecipe | undefined {
     return this.projectState.registry.getScene(sceneId);
   }

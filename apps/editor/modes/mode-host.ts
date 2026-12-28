@@ -1,25 +1,25 @@
-import { LitElement, css, html, nothing } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import type { EditorTabId } from '@compfirst/adapters';
-import { TAB_LABELS, isSpatialMode } from '../store/layout.js';
-import type { EditorStore } from '../store/store.js';
-import './entity/entity-composer.js';
-import './level/level-editor.js';
-import './tilemap/tilemap-editor.js';
-import './script/script-editor.js';
-import './assets/asset-browser.js';
-import './graphics/graphics-editor.js';
+import { LitElement, css, html, nothing } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import type { EditorTabId } from "@compfirst/adapters";
+import { TAB_LABELS, isSpatialMode } from "../store/layout.js";
+import type { EditorStore } from "../store/store.js";
+import "./entity/entity-composer.js";
+import "./level/level-editor.js";
+import "./tilemap/tilemap-editor.js";
+import "./script/script-editor.js";
+import "./assets/asset-browser.js";
+import "./graphics/graphics-editor.js";
 
 const MODE_DESCRIPTIONS: Record<EditorTabId, string> = {
-  level: 'Scene layout board with tilemap attachments, entity slots, bindPort tethers, and camera frustum (Phase 3).',
-  entity: 'Isolated Entity Composer at (0, 0) with collider, anchor, rotation, and scale gizmos (Phase 2).',
-  tilemap: 'Decoupled TileMap recipe authoring with grid metrics, layers, IntGrid masks, and exported ports (Phase 3).',
-  graphics: 'Reusable spritesheet recipes, frame slicing, and animation preview.',
-  assets: 'Import and browse project images, audio, and fonts.',
-  script: 'Light-DOM Monaco host for .snippet.ts authoring with .excalibur/types/ IntelliSense (Phase 4).',
+  level: "Scene layout board with tilemap attachments, entity slots, bindPort tethers, and camera frustum (Phase 3).",
+  entity: "Isolated Entity Composer at (0, 0) with collider, anchor, rotation, and scale gizmos (Phase 2).",
+  tilemap: "Decoupled TileMap recipe authoring with grid metrics, layers, IntGrid masks, and exported ports (Phase 3).",
+  graphics: "Reusable spritesheet recipes, frame slicing, and animation preview.",
+  assets: "Import and browse project images, audio, and fonts.",
+  script: "Light-DOM Monaco host for .snippet.ts authoring with .excalibur/types/ IntelliSense (Phase 4).",
 };
 
-@customElement('editor-mode-host')
+@customElement("editor-mode-host")
 export class EditorModeHost extends LitElement {
   static override styles = css`
     :host {
@@ -80,7 +80,7 @@ export class EditorModeHost extends LitElement {
     }
   `;
 
-  @property({ type: String }) activeTab: EditorTabId = 'level';
+  @property({ type: String }) activeTab: EditorTabId = "level";
   @property({ attribute: false }) store?: EditorStore;
 
   private handlePointerMove(event: PointerEvent): void {
@@ -92,22 +92,22 @@ export class EditorModeHost extends LitElement {
   }
 
   override render() {
-    if (this.activeTab === 'level' && this.store) {
+    if (this.activeTab === "level" && this.store) {
       return html`<level-editor .store=${this.store}></level-editor>`;
     }
-    if (this.activeTab === 'entity' && this.store) {
+    if (this.activeTab === "entity" && this.store) {
       return html`<entity-composer .store=${this.store}></entity-composer>`;
     }
-    if (this.activeTab === 'tilemap' && this.store) {
+    if (this.activeTab === "tilemap" && this.store) {
       return html`<tilemap-editor .store=${this.store}></tilemap-editor>`;
     }
-    if (this.activeTab === 'script' && this.store) {
+    if (this.activeTab === "script" && this.store) {
       return html`<script-editor .store=${this.store}></script-editor>`;
     }
-    if (this.activeTab === 'assets' && this.store) {
+    if (this.activeTab === "assets" && this.store) {
       return html`<asset-browser .store=${this.store}></asset-browser>`;
     }
-    if (this.activeTab === 'graphics' && this.store) {
+    if (this.activeTab === "graphics" && this.store) {
       return html`<graphics-editor .store=${this.store}></graphics-editor>`;
     }
 
@@ -116,16 +116,14 @@ export class EditorModeHost extends LitElement {
     const recipeCount = registry ? registry.list().length : 0;
     return html`
       <div
-        class="surface ${spatial ? 'spatial' : ''}"
+        class="surface ${spatial ? "spatial" : ""}"
         data-mode=${this.activeTab}
         @pointermove=${(e: PointerEvent) => this.handlePointerMove(e)}
       >
         <span class="badge">${TAB_LABELS[this.activeTab]} Mode</span>
         <h2>${TAB_LABELS[this.activeTab]} Workspace</h2>
         <p>${MODE_DESCRIPTIONS[this.activeTab]}</p>
-        ${recipeCount > 0
-          ? html`<div class="hint">${recipeCount} loaded recipes in registry</div>`
-          : nothing}
+        ${recipeCount > 0 ? html`<div class="hint">${recipeCount} loaded recipes in registry</div>` : nothing}
       </div>
     `;
   }

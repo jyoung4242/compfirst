@@ -1,24 +1,83 @@
-import { LitElement, css, html, nothing, svg } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import { parsePortRef, type TileLayer } from '@compfirst/core';
-import type { EditorStore } from '../../store/store.js';
-import { getTileSwatch } from '../../viewport/tilemap-math.js';
+import { LitElement, css, html, nothing, svg } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import { parsePortRef, type TileLayer } from "@compfirst/core";
+import type { EditorStore } from "../../store/store.js";
+import { getTileSwatch } from "../../viewport/tilemap-math.js";
 
-@customElement('level-editor')
+@customElement("level-editor")
 export class LevelEditor extends LitElement {
   static override styles = css`
-    :host { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; background: #12151d; user-select: none; }
-    svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
-    .toolbar { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; padding: 5px; border-radius: 6px; background: rgba(20,24,34,.92); border: 1px solid #2a3142; }
-    button { height: 24px; border: 1px solid #2a3142; border-radius: 4px; background: #171b24; color: #c8d0df; font-size: 11px; cursor: pointer; }
-    button:hover { border-color: #5b9dff; color: #fff; }
-    .hint { position: absolute; right: 10px; bottom: 10px; font-size: 10px; color: #6e788d; }
+    :host {
+      position: relative;
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #12151d;
+      user-select: none;
+    }
+    svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+    .toolbar {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 6px;
+      background: rgba(20, 24, 34, 0.92);
+      border: 1px solid #2a3142;
+    }
+    button {
+      height: 24px;
+      border: 1px solid #2a3142;
+      border-radius: 4px;
+      background: #171b24;
+      color: #c8d0df;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: #5b9dff;
+      color: #fff;
+    }
+    select {
+      height: 24px;
+      border: 1px solid #2a3142;
+      border-radius: 4px;
+      background: #171b24;
+      color: #c8d0df;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    select:hover:not(:disabled) {
+      border-color: #5b9dff;
+      color: #fff;
+    }
+    select:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .hint {
+      position: absolute;
+      right: 10px;
+      bottom: 10px;
+      font-size: 10px;
+      color: #6e788d;
+    }
   `;
 
   @property({ attribute: false }) store!: EditorStore;
   private boundStore: EditorStore | null = null;
   private unsubscribers: Array<() => void> = [];
   private viewport = { pan: { x: 450, y: 280 }, zoom: 1 };
+  private shownSceneId: string | null = null;
   private spacePressed = false;
   private panGesture: { startPointer: { x: number; y: number }; startPan: { x: number; y: number } } | null = null;
   private dragSlot: {
@@ -32,49 +91,58 @@ export class LevelEditor extends LitElement {
   };
   private readonly onWindowPointerUp = (): void => this.pointerUp();
   private readonly onKeyDown = (event: KeyboardEvent): void => {
-    if (event.code === 'Space' && !(event.target instanceof Element && event.target.closest('button, input, select, textarea'))) {
+    if (event.code === "Space" && !this.isFromControl(event)) {
       this.spacePressed = true;
       event.preventDefault();
       return;
     }
-    if (
-      this.store.session.playMode === 'playing' &&
-      !(event.target instanceof Element && event.target.closest('button, input, select, textarea'))
-    ) {
+    if (this.store.session.playMode === "playing" && !this.isFromControl(event)) {
       const step = event.shiftKey ? 64 : 16;
       const camera = this.store.session.runtimeCamera;
       const next = { ...camera, pos: { ...camera.pos } };
-      if (event.key === 'ArrowLeft') next.pos.x -= step;
-      else if (event.key === 'ArrowRight') next.pos.x += step;
-      else if (event.key === 'ArrowUp') next.pos.y -= step;
-      else if (event.key === 'ArrowDown') next.pos.y += step;
-      else if (event.key === '+' || event.key === '=') next.zoom = Math.min(100, next.zoom * 1.1);
-      else if (event.key === '-') next.zoom = Math.max(0.01, next.zoom / 1.1);
+      if (event.key === "ArrowLeft") next.pos.x -= step;
+      else if (event.key === "ArrowRight") next.pos.x += step;
+      else if (event.key === "ArrowUp") next.pos.y -= step;
+      else if (event.key === "ArrowDown") next.pos.y += step;
+      else if (event.key === "+" || event.key === "=") next.zoom = Math.min(100, next.zoom * 1.1);
+      else if (event.key === "-") next.zoom = Math.max(0.01, next.zoom / 1.1);
       else return;
       event.preventDefault();
       this.store.setRuntimeCamera(next);
     }
   };
   private readonly onKeyUp = (event: KeyboardEvent): void => {
-    if (event.code === 'Space') this.spacePressed = false;
+    if (event.code === "Space") this.spacePressed = false;
   };
+
+  /** `composedPath()` sees through shadow roots; `event.target` is retargeted at `window`. */
+  private isFromControl(event: Event): boolean {
+    const origin = event.composedPath()[0];
+    return origin instanceof Element && origin.closest("button, input, select, textarea") !== null;
+  }
 
   override connectedCallback(): void {
     super.connectedCallback();
     this.bindStore();
-    window.addEventListener('keydown', this.onKeyDown);
-    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener("keyup", this.onKeyUp);
   }
 
   override willUpdate(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has('store')) this.bindStore();
+    if (changed.has("store")) this.bindStore();
+    const sceneId = this.store?.project.activeSceneId ?? null;
+    if (sceneId !== this.shownSceneId) {
+      const switched = this.shownSceneId !== null;
+      this.shownSceneId = sceneId;
+      if (switched) this.fitScene();
+    }
   }
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
     this.removeDragListeners();
-    window.removeEventListener('keydown', this.onKeyDown);
-    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener("keyup", this.onKeyUp);
     for (const unsub of this.unsubscribers) unsub();
     this.unsubscribers = [];
     this.boundStore = null;
@@ -85,10 +153,7 @@ export class LevelEditor extends LitElement {
     for (const unsub of this.unsubscribers) unsub();
     this.boundStore = this.store;
     const rerender = () => this.requestUpdate();
-    this.unsubscribers = [
-      this.store.subscribe('project', rerender),
-      this.store.subscribe('session', rerender),
-    ];
+    this.unsubscribers = [this.store.subscribe("project", rerender), this.store.subscribe("session", rerender)];
   }
 
   private getSceneId(): string | null {
@@ -98,7 +163,7 @@ export class LevelEditor extends LitElement {
   private addSpawnSlot(): void {
     const sceneId = this.getSceneId();
     if (!sceneId) return;
-    const entity = this.store.project.registry.list('entity')[0];
+    const entity = this.store.project.registry.list("entity")[0];
     if (!entity) return;
     const count = Object.keys(this.store.getSceneRaw(sceneId)?.slots ?? {}).length;
     this.store.addSceneEntitySlot(sceneId, `spawn_${count + 1}`, entity.id, { x: 64 + count * 24, y: 64 });
@@ -114,9 +179,9 @@ export class LevelEditor extends LitElement {
       currentPos: pos,
     };
     this.removeDragListeners();
-    window.addEventListener('pointermove', this.onWindowPointerMove);
-    window.addEventListener('pointerup', this.onWindowPointerUp);
-    window.addEventListener('pointercancel', this.onWindowPointerUp);
+    window.addEventListener("pointermove", this.onWindowPointerMove);
+    window.addEventListener("pointerup", this.onWindowPointerUp);
+    window.addEventListener("pointercancel", this.onWindowPointerUp);
   }
 
   private pointerMove(event: PointerEvent): void {
@@ -129,11 +194,12 @@ export class LevelEditor extends LitElement {
     this.dragSlot.currentPos = pos;
     this.requestUpdate();
     const sceneId = this.getSceneId();
-    if (sceneId) this.store.stageSceneDraft(sceneId, `slots.${this.dragSlot.id}.overrides.transform.pos`, pos, `slot-${this.dragSlot.id}`);
+    if (sceneId)
+      this.store.stageSceneDraft(sceneId, `slots.${this.dragSlot.id}.overrides.transform.pos`, pos, `slot-${this.dragSlot.id}`);
   }
 
   private clientToViewBox(clientX: number, clientY: number): { x: number; y: number } {
-    const rect = this.renderRoot.querySelector('svg')?.getBoundingClientRect();
+    const rect = this.renderRoot.querySelector("svg")?.getBoundingClientRect();
     if (!rect || rect.width <= 0 || rect.height <= 0) return { x: clientX, y: clientY };
 
     const scale = Math.min(rect.width / 900, rect.height / 560);
@@ -160,9 +226,9 @@ export class LevelEditor extends LitElement {
       startPan: { ...this.viewport.pan },
     };
     this.removeDragListeners();
-    window.addEventListener('pointermove', this.onWindowPointerMove);
-    window.addEventListener('pointerup', this.onWindowPointerUp);
-    window.addEventListener('pointercancel', this.onWindowPointerUp);
+    window.addEventListener("pointermove", this.onWindowPointerMove);
+    window.addEventListener("pointerup", this.onWindowPointerUp);
+    window.addEventListener("pointercancel", this.onWindowPointerUp);
   }
 
   private panPointerMove(event: PointerEvent): void {
@@ -209,9 +275,9 @@ export class LevelEditor extends LitElement {
   }
 
   private getTileMapPortValue(attachment: { tilemap: Record<string, unknown> }, port: string): unknown {
-    let value: unknown = attachment.tilemap['exportedPorts'];
-    for (const part of port.split('.')) {
-      if (typeof value !== 'object' || value === null || !(part in value)) return undefined;
+    let value: unknown = attachment.tilemap["exportedPorts"];
+    for (const part of port.split(".")) {
+      if (typeof value !== "object" || value === null || !(part in value)) return undefined;
       value = (value as Record<string, unknown>)[part];
     }
     return value;
@@ -234,59 +300,36 @@ export class LevelEditor extends LitElement {
     for (const attachment of scene.tilemapAttachments) {
       const metrics = this.store.project.registry.getEffectiveTileMetrics(attachment.groupRef);
       if (metrics) {
-        include(
-          attachment.offset.x,
-          attachment.offset.y,
-          metrics.columns * metrics.tileWidth,
-          metrics.rows * metrics.tileHeight,
-        );
+        include(attachment.offset.x, attachment.offset.y, metrics.columns * metrics.tileWidth, metrics.rows * metrics.tileHeight);
       }
     }
     const camera = scene.camera.initial;
-    include(
-      camera.pos.x - 160 / camera.zoom,
-      camera.pos.y - 90 / camera.zoom,
-      320 / camera.zoom,
-      180 / camera.zoom,
-    );
+    include(camera.pos.x - 160 / camera.zoom, camera.pos.y - 90 / camera.zoom, 320 / camera.zoom, 180 / camera.zoom);
     for (const strategy of scene.camera.strategies) {
-      if (strategy.type !== 'limitCameraBounds' || strategy.enabled === false) continue;
+      if (strategy.type !== "limitCameraBounds" || strategy.enabled === false) continue;
       if (strategy.boundsRect) {
-        include(
-          strategy.boundsRect.x,
-          strategy.boundsRect.y,
-          strategy.boundsRect.width,
-          strategy.boundsRect.height,
-        );
+        include(strategy.boundsRect.x, strategy.boundsRect.y, strategy.boundsRect.width, strategy.boundsRect.height);
       } else if (strategy.boundsPortRef) {
         const parsed = parsePortRef(strategy.boundsPortRef);
-        const attachment = parsed?.targetType === 'tilemap'
-          ? scene.tilemapAttachments.find((item) => item.id === parsed.targetId)
-          : undefined;
-        const value = attachment && parsed
-          ? this.getTileMapPortValue(attachment, parsed.port)
-          : undefined;
+        const attachment =
+          parsed?.targetType === "tilemap" ? scene.tilemapAttachments.find(item => item.id === parsed.targetId) : undefined;
+        const value = attachment && parsed ? this.getTileMapPortValue(attachment, parsed.port) : undefined;
         if (
           attachment &&
-          typeof value === 'object' &&
+          typeof value === "object" &&
           value !== null &&
-          typeof (value as { x?: unknown }).x === 'number' &&
-          typeof (value as { y?: unknown }).y === 'number' &&
-          typeof (value as { width?: unknown }).width === 'number' &&
-          typeof (value as { height?: unknown }).height === 'number'
+          typeof (value as { x?: unknown }).x === "number" &&
+          typeof (value as { y?: unknown }).y === "number" &&
+          typeof (value as { width?: unknown }).width === "number" &&
+          typeof (value as { height?: unknown }).height === "number"
         ) {
           const bounds = value as { x: number; y: number; width: number; height: number };
-          include(
-            bounds.x + attachment.offset.x,
-            bounds.y + attachment.offset.y,
-            bounds.width,
-            bounds.height,
-          );
+          include(bounds.x + attachment.offset.x, bounds.y + attachment.offset.y, bounds.width, bounds.height);
         }
       }
     }
     for (const slot of Object.values(scene.slots)) {
-      const transform = slot.data['transform'] as { pos?: { x: number; y: number } } | undefined;
+      const transform = slot.data["transform"] as { pos?: { x: number; y: number } } | undefined;
       const pos = transform?.pos ?? { x: 64, y: 64 };
       include(pos.x - 12, pos.y - 12, 24, 24);
     }
@@ -313,9 +356,9 @@ export class LevelEditor extends LitElement {
   }
 
   private removeDragListeners(): void {
-    window.removeEventListener('pointermove', this.onWindowPointerMove);
-    window.removeEventListener('pointerup', this.onWindowPointerUp);
-    window.removeEventListener('pointercancel', this.onWindowPointerUp);
+    window.removeEventListener("pointermove", this.onWindowPointerMove);
+    window.removeEventListener("pointerup", this.onWindowPointerUp);
+    window.removeEventListener("pointercancel", this.onWindowPointerUp);
   }
 
   override render() {
@@ -325,12 +368,9 @@ export class LevelEditor extends LitElement {
       return html`<div style="padding:24px;color:#9aa4b8">Select a scene recipe to edit.</div>`;
     }
 
-    const isRunning = this.store.session.playMode !== 'stopped';
-    const camera = isRunning
-      ? this.store.session.runtimeCamera
-      : resolved.camera.initial;
-    const slots = Object.values(resolved.slots)
-      .filter((slot) => resolved.layers[slot.layer]?.visible !== false);
+    const isRunning = this.store.session.playMode !== "stopped";
+    const camera = isRunning ? this.store.session.runtimeCamera : resolved.camera.initial;
+    const slots = Object.values(resolved.slots).filter(slot => resolved.layers[slot.layer]?.visible !== false);
     const width = 900;
     const height = 560;
     const worldTransform = `translate(450 280) scale(${this.viewport.zoom}) translate(${-this.viewport.pan.x} ${-this.viewport.pan.y})`;
@@ -343,31 +383,34 @@ export class LevelEditor extends LitElement {
       >
         <rect width=${width} height=${height} fill="#12151d" />
         <g data-testid="level-world" transform=${worldTransform}>
-        <defs>
-          <pattern id="level-grid" width="32" height="32" patternUnits="userSpaceOnUse">
-            <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1"/>
-          </pattern>
-        </defs>
-        <rect x="-10000" y="-10000" width="20000" height="20000" fill="url(#level-grid)" />
+          <defs>
+            <pattern id="level-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="1" />
+            </pattern>
+          </defs>
+          <rect x="-10000" y="-10000" width="20000" height="20000" fill="url(#level-grid)" />
 
-        ${[...resolved.tilemapAttachments].sort((a, b) =>
-          (resolved.layers[a.layer]?.zIndex ?? 0) - (resolved.layers[b.layer]?.zIndex ?? 0) ||
-          a.zIndex - b.zIndex,
-        ).map((attachment) => {
-          if (resolved.layers[attachment.layer]?.visible === false) return svg``;
-          const metrics = this.store.project.registry.getEffectiveTileMetrics(attachment.groupRef);
-          const w = metrics ? metrics.columns * metrics.tileWidth : 320;
-          const h = metrics ? metrics.rows * metrics.tileHeight : 192;
-          const tileLayers = ((attachment.tilemap['layers'] as TileLayer[] | undefined) ?? [])
-            .slice().sort((a, b) => a.zIndex - b.zIndex);
-          const tileRects = metrics
-            ? tileLayers.filter((layer) => layer.visible).flatMap((layer) =>
-                (layer.cells ?? []).flatMap((tile, index) => {
-                  if (tile < 0 || index >= metrics.columns * metrics.rows) return [];
-                  const swatch = getTileSwatch(tile);
-                  const col = index % metrics.columns;
-                  const row = Math.floor(index / metrics.columns);
-                  return [svg`
+          ${[...resolved.tilemapAttachments]
+            .sort((a, b) => (resolved.layers[a.layer]?.zIndex ?? 0) - (resolved.layers[b.layer]?.zIndex ?? 0) || a.zIndex - b.zIndex)
+            .map(attachment => {
+              if (resolved.layers[attachment.layer]?.visible === false) return svg``;
+              const metrics = this.store.project.registry.getEffectiveTileMetrics(attachment.groupRef);
+              const w = metrics ? metrics.columns * metrics.tileWidth : 320;
+              const h = metrics ? metrics.rows * metrics.tileHeight : 192;
+              const tileLayers = ((attachment.tilemap["layers"] as TileLayer[] | undefined) ?? [])
+                .slice()
+                .sort((a, b) => a.zIndex - b.zIndex);
+              const tileRects = metrics
+                ? tileLayers
+                    .filter(layer => layer.visible)
+                    .flatMap(layer =>
+                      (layer.cells ?? []).flatMap((tile, index) => {
+                        if (tile < 0 || index >= metrics.columns * metrics.rows) return [];
+                        const swatch = getTileSwatch(tile);
+                        const col = index % metrics.columns;
+                        const row = Math.floor(index / metrics.columns);
+                        return [
+                          svg`
                     <rect
                       data-level-tile=${`${attachment.id}:${layer.id}:${index}`}
                       x=${attachment.offset.x + col * metrics.tileWidth}
@@ -376,11 +419,12 @@ export class LevelEditor extends LitElement {
                       fill=${swatch.color} stroke=${swatch.stroke} stroke-width="0.5"
                       pointer-events="none"
                     />
-                  `];
-                }),
-              )
-            : [];
-          return svg`
+                  `,
+                        ];
+                      }),
+                    )
+                : [];
+              return svg`
             <rect
               data-attachment=${attachment.id}
               x=${attachment.offset.x} y=${attachment.offset.y}
@@ -392,14 +436,11 @@ export class LevelEditor extends LitElement {
             ${tileRects}
             <text x=${attachment.offset.x + 8} y=${attachment.offset.y + 18} fill="#9ec7ff" font-size="11" pointer-events="none">${attachment.id}</text>
           `;
-        })}
-
-        ${slots.map((slot) => {
-          const transform = slot.data['transform'] as { pos?: { x: number; y: number } } | undefined;
-              const pos = this.dragSlot?.id === slot.slotId
-                ? this.dragSlot.currentPos
-                : transform?.pos ?? { x: 64, y: 64 };
-          return svg`
+            })}
+          ${slots.map(slot => {
+            const transform = slot.data["transform"] as { pos?: { x: number; y: number } } | undefined;
+            const pos = this.dragSlot?.id === slot.slotId ? this.dragSlot.currentPos : (transform?.pos ?? { x: 64, y: 64 });
+            return svg`
             <g
               data-slot=${slot.slotId}
               @pointerdown=${(event: PointerEvent) => this.startSlotDrag(event, slot.slotId, pos)}
@@ -408,34 +449,30 @@ export class LevelEditor extends LitElement {
               <text x=${pos.x + 16} y=${pos.y + 4} fill="#f5c96b" font-size="11">${slot.slotId}</text>
             </g>
           `;
-        })}
-
-        ${slots.flatMap((slot) => {
-          const transform = slot.data['transform'] as { pos?: { x: number; y: number } } | undefined;
-          const pos = this.dragSlot?.id === slot.slotId
-            ? this.dragSlot.currentPos
-            : transform?.pos ?? { x: 64, y: 64 };
-          return Object.entries(slot.bindings).map(([path, ref]) => {
-            const parsed = parsePortRef(ref);
-            const attachment = parsed?.targetType === 'tilemap'
-              ? resolved.tilemapAttachments.find((item) => item.id === parsed.targetId)
-              : undefined;
-            if (!attachment) return svg``;
-            const portValue = parsed ? this.getTileMapPortValue(attachment, parsed.port) : undefined;
-            if (
-              typeof portValue !== 'object' ||
-              portValue === null ||
-              typeof (portValue as { x?: unknown }).x !== 'number' ||
-              typeof (portValue as { y?: unknown }).y !== 'number'
-            ) {
-              return svg``;
-            }
-            const port = portValue as { x: number; y: number; width?: number; height?: number };
-            const endpoint = {
-              x: port.x + (port.width ?? 0) / 2,
-              y: port.y + (port.height ?? 0) / 2,
-            };
-            return svg`
+          })}
+          ${slots.flatMap(slot => {
+            const transform = slot.data["transform"] as { pos?: { x: number; y: number } } | undefined;
+            const pos = this.dragSlot?.id === slot.slotId ? this.dragSlot.currentPos : (transform?.pos ?? { x: 64, y: 64 });
+            return Object.entries(slot.bindings).map(([path, ref]) => {
+              const parsed = parsePortRef(ref);
+              const attachment =
+                parsed?.targetType === "tilemap" ? resolved.tilemapAttachments.find(item => item.id === parsed.targetId) : undefined;
+              if (!attachment) return svg``;
+              const portValue = parsed ? this.getTileMapPortValue(attachment, parsed.port) : undefined;
+              if (
+                typeof portValue !== "object" ||
+                portValue === null ||
+                typeof (portValue as { x?: unknown }).x !== "number" ||
+                typeof (portValue as { y?: unknown }).y !== "number"
+              ) {
+                return svg``;
+              }
+              const port = portValue as { x: number; y: number; width?: number; height?: number };
+              const endpoint = {
+                x: port.x + (port.width ?? 0) / 2,
+                y: port.y + (port.height ?? 0) / 2,
+              };
+              return svg`
               <line
                 data-tether=${slot.slotId}:${path}
                 x1=${pos.x} y1=${pos.y}
@@ -444,74 +481,96 @@ export class LevelEditor extends LitElement {
                 pointer-events="none"
               />
             `;
-          });
-        })}
-
-        ${resolved.camera.strategies.map((strategy, index) => {
-          if (strategy.type !== 'limitCameraBounds' || strategy.enabled === false) return svg``;
-          let bounds: { x: number; y: number; width: number; height: number } | undefined;
-          let offset = { x: 0, y: 0 };
-          if (strategy.boundsPortRef) {
-            const parsed = parsePortRef(strategy.boundsPortRef);
-            const attachment = parsed?.targetType === 'tilemap'
-              ? resolved.tilemapAttachments.find((item) => item.id === parsed.targetId)
-              : undefined;
-            const value = attachment && parsed
-              ? this.getTileMapPortValue(attachment, parsed.port)
-              : undefined;
-            if (
-              attachment &&
-              typeof value === 'object' &&
-              value !== null &&
-              typeof (value as { x?: unknown }).x === 'number' &&
-              typeof (value as { y?: unknown }).y === 'number' &&
-              typeof (value as { width?: unknown }).width === 'number' &&
-              typeof (value as { height?: unknown }).height === 'number'
-            ) {
-              bounds = value as { x: number; y: number; width: number; height: number };
-              offset = attachment.offset;
+            });
+          })}
+          ${resolved.camera.strategies.map((strategy, index) => {
+            if (strategy.type !== "limitCameraBounds" || strategy.enabled === false) return svg``;
+            let bounds: { x: number; y: number; width: number; height: number } | undefined;
+            let offset = { x: 0, y: 0 };
+            if (strategy.boundsPortRef) {
+              const parsed = parsePortRef(strategy.boundsPortRef);
+              const attachment =
+                parsed?.targetType === "tilemap" ? resolved.tilemapAttachments.find(item => item.id === parsed.targetId) : undefined;
+              const value = attachment && parsed ? this.getTileMapPortValue(attachment, parsed.port) : undefined;
+              if (
+                attachment &&
+                typeof value === "object" &&
+                value !== null &&
+                typeof (value as { x?: unknown }).x === "number" &&
+                typeof (value as { y?: unknown }).y === "number" &&
+                typeof (value as { width?: unknown }).width === "number" &&
+                typeof (value as { height?: unknown }).height === "number"
+              ) {
+                bounds = value as { x: number; y: number; width: number; height: number };
+                offset = attachment.offset;
+              }
+            } else {
+              bounds = strategy.boundsRect;
             }
-          } else {
-            bounds = strategy.boundsRect;
-          }
-          if (!bounds) return svg``;
-          return svg`
+            if (!bounds) return svg``;
+            return svg`
             <rect data-camera-bounds=${index}
               x=${bounds.x + offset.x} y=${bounds.y + offset.y}
               width=${bounds.width} height=${bounds.height}
               fill="rgba(139,184,255,.035)" stroke="#8bb8ff" stroke-width="1"
               stroke-dasharray="4 4" pointer-events="none" />
           `;
-        })}
+          })}
 
-        <rect
-          data-camera-frustum="true"
-          x=${camera.pos.x - 160 / camera.zoom} y=${camera.pos.y - 90 / camera.zoom}
-          width=${320 / camera.zoom} height=${180 / camera.zoom}
-          fill="rgba(245,185,66,.04)" stroke="#f5c96b" stroke-width="1" stroke-dasharray="6 4"
-          pointer-events="none"
-          transform=${`rotate(${camera.rotation * 180 / Math.PI} ${camera.pos.x} ${camera.pos.y})`}
-        />
+          <rect
+            data-camera-frustum="true"
+            x=${camera.pos.x - 160 / camera.zoom}
+            y=${camera.pos.y - 90 / camera.zoom}
+            width=${320 / camera.zoom}
+            height=${180 / camera.zoom}
+            fill="rgba(245,185,66,.04)"
+            stroke="#f5c96b"
+            stroke-width="1"
+            stroke-dasharray="6 4"
+            pointer-events="none"
+            transform=${`rotate(${(camera.rotation * 180) / Math.PI} ${camera.pos.x} ${camera.pos.y})`}
+          />
         </g>
       </svg>
 
       <div class="toolbar">
+        <select
+          aria-label="Active scene"
+          data-action="select-scene"
+          ?disabled=${isRunning}
+          @change=${(event: Event) => {
+            const select = event.target as HTMLSelectElement;
+            this.store.setActiveScene(select.value);
+            select.blur();
+          }}
+        >
+          ${this.store.project.registry
+            .list("scene")
+            .map(scene => html` <option value=${scene.id} ?selected=${scene.id === sceneId}>${scene.name ?? scene.id}</option> `)}
+        </select>
         <button @click=${() => this.addSpawnSlot()} data-action="add-slot">Add Entity Slot</button>
-        <button data-action="capture-camera" ?disabled=${this.store.session.playMode === 'stopped'}
-          @click=${() => this.store.captureSceneCameraToInitial(sceneId)}>Capture Camera to Initial</button>
+        <button
+          data-action="capture-camera"
+          ?disabled=${this.store.session.playMode === "stopped"}
+          @click=${() => this.store.captureSceneCameraToInitial(sceneId)}
+        >
+          Capture Camera to Initial
+        </button>
         <button @click=${() => this.fitScene()} data-action="fit-scene">Fit Scene</button>
         <button @click=${() => this.resetView()} data-action="reset-view">Reset View</button>
-        ${isRunning ? html`
-          <span>Play camera</span>
-          <button aria-label="Move play camera left" @click=${() => this.nudgeRuntimeCamera(-16, 0)}>←</button>
-          <button aria-label="Move play camera up" @click=${() => this.nudgeRuntimeCamera(0, -16)}>↑</button>
-          <button aria-label="Move play camera down" @click=${() => this.nudgeRuntimeCamera(0, 16)}>↓</button>
-          <button aria-label="Move play camera right" @click=${() => this.nudgeRuntimeCamera(16, 0)}>→</button>
-        ` : nothing}
+        ${isRunning
+          ? html`
+              <span>Play camera</span>
+              <button aria-label="Move play camera left" @click=${() => this.nudgeRuntimeCamera(-16, 0)}>←</button>
+              <button aria-label="Move play camera up" @click=${() => this.nudgeRuntimeCamera(0, -16)}>↑</button>
+              <button aria-label="Move play camera down" @click=${() => this.nudgeRuntimeCamera(0, 16)}>↓</button>
+              <button aria-label="Move play camera right" @click=${() => this.nudgeRuntimeCamera(16, 0)}>→</button>
+            `
+          : nothing}
       </div>
       <div class="hint">
         Drag entity slots · Middle-drag or Space+drag to pan · Wheel to zoom · Fit Scene
-        ${isRunning ? ' · Arrow keys move Play camera, +/- zoom' : ''}
+        ${isRunning ? " · Arrow keys move Play camera, +/- zoom" : ""}
       </div>
     `;
   }
