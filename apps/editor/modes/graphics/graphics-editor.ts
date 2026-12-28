@@ -577,6 +577,9 @@ export class GraphicsEditor extends LitElement {
     const recipe = this.activeRecipe();
     return html`
       <h2>${recipe ? (recipe.name ?? recipe.id) : "New Graphic"}</h2>
+      ${recipe
+        ? html`<button data-testid="graphics-new" @click=${() => this.store.setActiveGraphics(null)}>+ New Graphic</button>`
+        : nothing}
       ${recipe ? html`<div class="muted">${recipe.id} · ${TYPE_LABELS[recipe.type]}</div>` : nothing}
       <div class="form">
         ${recipe

@@ -1,28 +1,22 @@
-import type { ColliderConfig, TransformConfig, Vec2 } from '@compfirst/core';
-import {
-  clamp,
-  distance,
-  rotatePoint,
-  roundTo,
-  unrotatePoint,
-  worldToScreen,
-  type ViewportCamera,
-} from './math.js';
+import type { ColliderConfig, TransformConfig, Vec2 } from "@compfirst/core";
+import { clamp, distance, rotatePoint, roundTo, unrotatePoint, worldToScreen, type ViewportCamera } from "./math.js";
 
 export type GizmoHandleId =
-  | 'anchor'
-  | 'rotation'
-  | 'scale-corner'
-  | 'collider-offset'
-  | 'collider-e'
-  | 'collider-w'
-  | 'collider-n'
-  | 'collider-s'
-  | 'collider-radius';
+  | "anchor"
+  | "rotation"
+  | "scale-corner"
+  | "collider-offset"
+  | "collider-e"
+  | "collider-w"
+  | "collider-n"
+  | "collider-s"
+  | "collider-radius";
 
 export interface EntityGizmoState {
   transform: TransformConfig;
   collider?: ColliderConfig;
+  /** Unscaled size of the assigned graphic, if any. */
+  bodySize?: EntityBaseDimensions;
 }
 
 export interface ScreenHandle {
@@ -60,7 +54,7 @@ export interface EntityBaseDimensions {
  */
 export function getEntityBaseDimensions(collider?: ColliderConfig): EntityBaseDimensions {
   if (!collider) return { width: 32, height: 32 };
-  if (collider.shape === 'circle') {
+  if (collider.shape === "circle") {
     const d = collider.radius * 2;
     return { width: d, height: d };
   }
@@ -89,12 +83,10 @@ export function worldToLocal(world: Vec2, transform: TransformConfig): Vec2 {
  * Computes all screen-space SVG coordinates for entity composer gizmos around `(0, 0)`.
  * Pure and headless — unit-tested directly in Vitest without WebGL or DOM.
  */
-export function computeGizmoGeometry(
-  entity: EntityGizmoState,
-  cam: ViewportCamera,
-): GizmoScreenGeometry {
+export function computeGizmoGeometry(entity: EntityGizmoState, cam: ViewportCamera): GizmoScreenGeometry {
   const { transform, collider } = entity;
-  const { width, height } = getEntityBaseDimensions(collider);
+  const base = getEntityBaseDimensions(collider);
+  const { width, height } = entity.bodySize ?? base;
   const offset = collider?.offset ?? { x: 0, y: 0 };
 
   // Anchor/pivot point in [0..1] relative to collider/body box.
@@ -103,8 +95,7 @@ export function computeGizmoGeometry(
   const top = (0 - transform.anchor.y) * height;
   const bottom = (1 - transform.anchor.y) * height;
 
-  const toScreenLocal = (x: number, y: number): Vec2 =>
-    worldToScreen(localToWorld({ x, y }, transform), cam);
+  const toScreenLocal = (x: number, y: number): Vec2 => worldToScreen(localToWorld({ x, y }, transform), cam);
 
   const origin = worldToScreen({ x: 0, y: 0 }, cam);
   const bodyCorners: BoxCornerScreen = {
@@ -124,15 +115,15 @@ export function computeGizmoGeometry(
   };
 
   const colliderCenterLocal: Vec2 = {
-    x: (left + right) / 2 + offset.x,
-    y: (top + bottom) / 2 + offset.y,
+    x: (0.5 - transform.anchor.x) * base.width + offset.x,
+    y: (0.5 - transform.anchor.y) * base.height + offset.y,
   };
   const colliderCenter = toScreenLocal(colliderCenterLocal.x, colliderCenterLocal.y);
 
   const handles: ScreenHandle[] = [
-    { id: 'rotation', pos: rotationHandle, cursor: 'grab' },
-    { id: 'scale-corner', pos: bodyCorners.bottomRight, cursor: 'nwse-resize' },
-    { id: 'anchor', pos: origin, cursor: 'move' },
+    { id: "rotation", pos: rotationHandle, cursor: "grab" },
+    { id: "scale-corner", pos: bodyCorners.bottomRight, cursor: "nwse-resize" },
+    { id: "anchor", pos: origin, cursor: "move" },
   ];
 
   const geom: GizmoScreenGeometry = {
@@ -144,7 +135,7 @@ export function computeGizmoGeometry(
     handles,
   };
 
-  if (collider?.shape === 'box') {
+  if (collider?.shape === "box") {
     const hw = collider.width / 2;
     const hh = collider.height / 2;
     const cx = colliderCenterLocal.x;
@@ -158,21 +149,21 @@ export function computeGizmoGeometry(
     };
 
     handles.push(
-      { id: 'collider-e', pos: toScreenLocal(cx + hw, cy), cursor: 'ew-resize' },
-      { id: 'collider-w', pos: toScreenLocal(cx - hw, cy), cursor: 'ew-resize' },
-      { id: 'collider-n', pos: toScreenLocal(cx, cy - hh), cursor: 'ns-resize' },
-      { id: 'collider-s', pos: toScreenLocal(cx, cy + hh), cursor: 'ns-resize' },
+      { id: "collider-e", pos: toScreenLocal(cx + hw, cy), cursor: "ew-resize" },
+      { id: "collider-w", pos: toScreenLocal(cx - hw, cy), cursor: "ew-resize" },
+      { id: "collider-n", pos: toScreenLocal(cx, cy - hh), cursor: "ns-resize" },
+      { id: "collider-s", pos: toScreenLocal(cx, cy + hh), cursor: "ns-resize" },
     );
     if (Math.abs(offset.x) > 0.001 || Math.abs(offset.y) > 0.001) {
-      handles.push({ id: 'collider-offset', pos: colliderCenter, cursor: 'move' });
+      handles.push({ id: "collider-offset", pos: colliderCenter, cursor: "move" });
     }
-  } else if (collider?.shape === 'circle') {
+  } else if (collider?.shape === "circle") {
     const avgScale = (Math.abs(transform.scale.x) + Math.abs(transform.scale.y)) / 2;
     geom.colliderCircleRadiusPx = collider.radius * avgScale * cam.zoom;
     handles.push({
-      id: 'collider-radius',
+      id: "collider-radius",
       pos: toScreenLocal(colliderCenterLocal.x + collider.radius, colliderCenterLocal.y),
-      cursor: 'ew-resize',
+      cursor: "ew-resize",
     });
   }
 
@@ -180,11 +171,7 @@ export function computeGizmoGeometry(
 }
 
 /** Hit-tests screen handles in priority order, returning the closest handle inside `tolerancePx`. */
-export function hitTestGizmoHandles(
-  handles: readonly ScreenHandle[],
-  screenPoint: Vec2,
-  tolerancePx = 10,
-): GizmoHandleId | null {
+export function hitTestGizmoHandles(handles: readonly ScreenHandle[], screenPoint: Vec2, tolerancePx = 10): GizmoHandleId | null {
   let best: { id: GizmoHandleId; dist: number } | null = null;
   for (const h of handles) {
     const d = distance(h.pos, screenPoint);
@@ -213,10 +200,10 @@ export function computeGizmoDragUpdates(
   options?: { shiftKey?: boolean },
 ): HandleDragUpdate[] {
   const { transform, collider } = startEntity;
-  const dims = getEntityBaseDimensions(collider);
+  const dims = startEntity.bodySize ?? getEntityBaseDimensions(collider);
 
   switch (handleId) {
-    case 'rotation': {
+    case "rotation": {
       const startAngle = Math.atan2(startWorld.y, startWorld.x);
       const currentAngle = Math.atan2(currentWorld.y, currentWorld.x);
       let nextRot = transform.rotation + (currentAngle - startAngle);
@@ -224,10 +211,10 @@ export function computeGizmoDragUpdates(
         const snap = Math.PI / 12; // 15° snap
         nextRot = Math.round(nextRot / snap) * snap;
       }
-      return [{ path: 'transform.rotation', value: roundTo(nextRot, 4) }];
+      return [{ path: "transform.rotation", value: roundTo(nextRot, 4) }];
     }
 
-    case 'anchor': {
+    case "anchor": {
       const localStart = worldToLocal(startWorld, transform);
       const localCurr = worldToLocal(currentWorld, transform);
       const dx = localCurr.x - localStart.x;
@@ -237,13 +224,13 @@ export function computeGizmoDragUpdates(
       const nextY = clamp(transform.anchor.y + dy / dims.height, 0, 1);
       return [
         {
-          path: 'transform.anchor',
+          path: "transform.anchor",
           value: { x: roundTo(nextX, 3), y: roundTo(nextY, 3) },
         },
       ];
     }
 
-    case 'scale-corner': {
+    case "scale-corner": {
       const localStart = worldToLocal(startWorld, {
         ...transform,
         scale: { x: 1, y: 1 },
@@ -258,7 +245,7 @@ export function computeGizmoDragUpdates(
         const uniform = Math.max(ratioX, ratioY);
         return [
           {
-            path: 'transform.scale',
+            path: "transform.scale",
             value: {
               x: roundTo(clamp(transform.scale.x * uniform, 0.1, 20), 3),
               y: roundTo(clamp(transform.scale.y * uniform, 0.1, 20), 3),
@@ -268,7 +255,7 @@ export function computeGizmoDragUpdates(
       }
       return [
         {
-          path: 'transform.scale',
+          path: "transform.scale",
           value: {
             x: roundTo(clamp(transform.scale.x * ratioX, 0.1, 20), 3),
             y: roundTo(clamp(transform.scale.y * ratioY, 0.1, 20), 3),
@@ -277,41 +264,41 @@ export function computeGizmoDragUpdates(
       ];
     }
 
-    case 'collider-e':
-    case 'collider-w': {
-      if (!collider || collider.shape !== 'box') return [];
+    case "collider-e":
+    case "collider-w": {
+      if (!collider || collider.shape !== "box") return [];
       const localDelta = worldToLocal(currentWorld, transform).x - worldToLocal(startWorld, transform).x;
-      const signed = handleId === 'collider-e' ? localDelta : -localDelta;
+      const signed = handleId === "collider-e" ? localDelta : -localDelta;
       const nextWidth = Math.max(2, roundTo(collider.width + signed * 2, 1));
-      return [{ path: 'collider.width', value: nextWidth }];
+      return [{ path: "collider.width", value: nextWidth }];
     }
 
-    case 'collider-n':
-    case 'collider-s': {
-      if (!collider || collider.shape !== 'box') return [];
+    case "collider-n":
+    case "collider-s": {
+      if (!collider || collider.shape !== "box") return [];
       const localDelta = worldToLocal(currentWorld, transform).y - worldToLocal(startWorld, transform).y;
-      const signed = handleId === 'collider-s' ? localDelta : -localDelta;
+      const signed = handleId === "collider-s" ? localDelta : -localDelta;
       const nextHeight = Math.max(2, roundTo(collider.height + signed * 2, 1));
-      return [{ path: 'collider.height', value: nextHeight }];
+      return [{ path: "collider.height", value: nextHeight }];
     }
 
-    case 'collider-radius': {
-      if (!collider || collider.shape !== 'circle') return [];
+    case "collider-radius": {
+      if (!collider || collider.shape !== "circle") return [];
       const localDelta =
         distance(worldToLocal(currentWorld, transform), { x: 0, y: 0 }) -
         distance(worldToLocal(startWorld, transform), { x: 0, y: 0 });
       const nextRadius = Math.max(1, roundTo(collider.radius + localDelta, 1));
-      return [{ path: 'collider.radius', value: nextRadius }];
+      return [{ path: "collider.radius", value: nextRadius }];
     }
 
-    case 'collider-offset': {
+    case "collider-offset": {
       if (!collider) return [];
       const startOff = collider.offset ?? { x: 0, y: 0 };
       const localStart = worldToLocal(startWorld, transform);
       const localCurr = worldToLocal(currentWorld, transform);
       return [
         {
-          path: 'collider.offset',
+          path: "collider.offset",
           value: {
             x: roundTo(startOff.x + (localCurr.x - localStart.x), 1),
             y: roundTo(startOff.y + (localCurr.y - localStart.y), 1),
@@ -324,6 +311,6 @@ export function computeGizmoDragUpdates(
 
 export function cornersToSvgPoints(corners: BoxCornerScreen): string {
   return [corners.topLeft, corners.topRight, corners.bottomRight, corners.bottomLeft]
-    .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-    .join(' ');
+    .map(p => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
 }

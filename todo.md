@@ -1,0 +1,3 @@
+- sprites rendered blurry in entity renderer
+- switching entities doesn't clear old graphic
+-

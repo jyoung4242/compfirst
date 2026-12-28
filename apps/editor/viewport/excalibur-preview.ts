@@ -1,18 +1,12 @@
-import {
-  Actor,
-  Circle,
-  Color,
-  DisplayMode,
-  Engine,
-  Rectangle,
-  vec,
-} from 'excalibur';
-import { getEntityBaseDimensions, type EntityGizmoState } from './gizmo-geometry.js';
-import type { ViewportCamera } from './math.js';
+import { Actor, Circle, Color, DisplayMode, Engine, Rectangle, vec } from "excalibur";
+import { getEntityBaseDimensions, type EntityGizmoState } from "./gizmo-geometry.js";
+import type { ViewportCamera } from "./math.js";
+import type { PreviewGraphic } from "./preview-graphic.js";
 
 export interface PreviewHost {
   syncEntity(entity: EntityGizmoState | null): void;
   syncCamera(cam: ViewportCamera): void;
+  setGraphic(graphic: PreviewGraphic | null): void;
   resize(width: number, height: number): void;
   dispose(): void;
 }
@@ -25,7 +19,9 @@ export interface PreviewHost {
 export class ExcaliburEntityPreview implements PreviewHost {
   private engine: Engine | null = null;
   private previewActor: Actor | null = null;
-  private lastGraphicKey = '';
+  private lastGraphicKey = "";
+  /** The assigned graphic. Without one, the collider shape is drawn. */
+  private assigned: PreviewGraphic | null = null;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement, initialSize: { width: number; height: number }) {
@@ -39,7 +35,7 @@ export class ExcaliburEntityPreview implements PreviewHost {
         width,
         height,
         displayMode: DisplayMode.Fixed,
-        backgroundColor: Color.fromHex('#12151d'),
+        backgroundColor: Color.fromHex("#12151d"),
         suppressPlayButton: true,
         suppressConsoleBootMessage: true,
         suppressMinimumBrowserFeatureDetection: true,
@@ -63,6 +59,13 @@ export class ExcaliburEntityPreview implements PreviewHost {
     }
   }
 
+  /** Takes effect on the next syncEntity call. */
+  setGraphic(graphic: PreviewGraphic | null): void {
+    if (graphic === this.assigned) return;
+    this.assigned = graphic;
+    this.lastGraphicKey = "";
+  }
+
   syncEntity(entity: EntityGizmoState | null): void {
     if (this.disposed || !this.previewActor) return;
 
@@ -80,19 +83,24 @@ export class ExcaliburEntityPreview implements PreviewHost {
     this.previewActor.rotation = transform.rotation;
     this.previewActor.scale = vec(transform.scale.x, transform.scale.y);
 
-    const shapeKey =
-      collider?.shape === 'circle'
-        ? `circle:${collider.radius}`
-        : `box:${width}x${height}`;
+    if (this.assigned) {
+      if (this.lastGraphicKey !== "assigned") {
+        this.lastGraphicKey = "assigned";
+        this.previewActor.graphics.use(this.assigned.graphic);
+      }
+      return;
+    }
+
+    const shapeKey = collider?.shape === "circle" ? `circle:${collider.radius}` : `box:${width}x${height}`;
 
     if (shapeKey !== this.lastGraphicKey) {
       this.lastGraphicKey = shapeKey;
-      if (collider?.shape === 'circle') {
+      if (collider?.shape === "circle") {
         this.previewActor.graphics.use(
           new Circle({
             radius: collider.radius,
             color: Color.fromRGB(91, 157, 255, 0.35),
-            strokeColor: Color.fromHex('#7bb2ff'),
+            strokeColor: Color.fromHex("#7bb2ff"),
             lineWidth: 1,
           }),
         );
@@ -102,7 +110,7 @@ export class ExcaliburEntityPreview implements PreviewHost {
             width,
             height,
             color: Color.fromRGB(91, 157, 255, 0.35),
-            strokeColor: Color.fromHex('#7bb2ff'),
+            strokeColor: Color.fromHex("#7bb2ff"),
             lineWidth: 1,
           }),
         );

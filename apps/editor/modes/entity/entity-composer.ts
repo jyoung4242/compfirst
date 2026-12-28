@@ -1,9 +1,9 @@
-import { LitElement, css, html, nothing, svg } from 'lit';
-import { customElement, property } from 'lit/decorators.js';
-import type { ColliderConfig, TransformConfig, Vec2 } from '@compfirst/core';
-import type { EditorStore } from '../../store/store.js';
-import { jumpToSnippetCommand } from '../../store/commands.js';
-import { ExcaliburEntityPreview } from '../../viewport/excalibur-preview.js';
+import { LitElement, css, html, nothing, svg } from "lit";
+import { customElement, property } from "lit/decorators.js";
+import type { ColliderConfig, GraphicsRecipe, TransformConfig, Vec2 } from "@compfirst/core";
+import type { EditorStore } from "../../store/store.js";
+import { jumpToSnippetCommand } from "../../store/commands.js";
+import { ExcaliburEntityPreview } from "../../viewport/excalibur-preview.js";
 import {
   computeGizmoDragUpdates,
   computeGizmoGeometry,
@@ -11,63 +11,54 @@ import {
   hitTestGizmoHandles,
   type EntityGizmoState,
   type GizmoHandleId,
-} from '../../viewport/gizmo-geometry.js';
-import {
-  radToDeg,
-  screenToWorld,
-  worldToScreen,
-  zoomAroundScreenPoint,
-  type ViewportCamera,
-} from '../../viewport/math.js';
+} from "../../viewport/gizmo-geometry.js";
+import { buildPreviewGraphic, type PreviewGraphic } from "../../viewport/preview-graphic.js";
+import { radToDeg, screenToWorld, worldToScreen, zoomAroundScreenPoint, type ViewportCamera } from "../../viewport/math.js";
 
 function readEntityGizmoState(resolved: Record<string, unknown> | null): EntityGizmoState {
-  const rawT = (resolved?.['transform'] as Record<string, unknown> | undefined) ?? {};
-  const rawPos = (rawT['pos'] as Record<string, unknown> | undefined) ?? {};
-  const rawScale = (rawT['scale'] as Record<string, unknown> | undefined) ?? {};
-  const rawAnchor = (rawT['anchor'] as Record<string, unknown> | undefined) ?? {};
+  const rawT = (resolved?.["transform"] as Record<string, unknown> | undefined) ?? {};
+  const rawPos = (rawT["pos"] as Record<string, unknown> | undefined) ?? {};
+  const rawScale = (rawT["scale"] as Record<string, unknown> | undefined) ?? {};
+  const rawAnchor = (rawT["anchor"] as Record<string, unknown> | undefined) ?? {};
 
   const transform: TransformConfig = {
     pos: {
-      x: typeof rawPos['x'] === 'number' ? rawPos['x'] : 0,
-      y: typeof rawPos['y'] === 'number' ? rawPos['y'] : 0,
+      x: typeof rawPos["x"] === "number" ? rawPos["x"] : 0,
+      y: typeof rawPos["y"] === "number" ? rawPos["y"] : 0,
     },
-    rotation: typeof rawT['rotation'] === 'number' ? rawT['rotation'] : 0,
+    rotation: typeof rawT["rotation"] === "number" ? rawT["rotation"] : 0,
     scale: {
-      x: typeof rawScale['x'] === 'number' ? rawScale['x'] : 1,
-      y: typeof rawScale['y'] === 'number' ? rawScale['y'] : 1,
+      x: typeof rawScale["x"] === "number" ? rawScale["x"] : 1,
+      y: typeof rawScale["y"] === "number" ? rawScale["y"] : 1,
     },
     anchor: {
-      x: typeof rawAnchor['x'] === 'number' ? rawAnchor['x'] : 0.5,
-      y: typeof rawAnchor['y'] === 'number' ? rawAnchor['y'] : 0.5,
+      x: typeof rawAnchor["x"] === "number" ? rawAnchor["x"] : 0.5,
+      y: typeof rawAnchor["y"] === "number" ? rawAnchor["y"] : 0.5,
     },
   };
 
-  const rawCol = resolved?.['collider'] as ColliderConfig | undefined;
-  if (rawCol && typeof rawCol === 'object' && ('shape' in rawCol)) {
+  const rawCol = resolved?.["collider"] as ColliderConfig | undefined;
+  if (rawCol && typeof rawCol === "object" && "shape" in rawCol) {
     return { transform, collider: structuredClone(rawCol) };
   }
   return { transform };
 }
 
-function applyDraftValueToState(
-  base: EntityGizmoState,
-  path: string,
-  value: unknown,
-): EntityGizmoState {
+function applyDraftValueToState(base: EntityGizmoState, path: string, value: unknown): EntityGizmoState {
   const next = structuredClone(base);
-  if (path === 'transform.rotation' && typeof value === 'number') {
+  if (path === "transform.rotation" && typeof value === "number") {
     next.transform.rotation = value;
-  } else if (path === 'transform.anchor' && typeof value === 'object' && value !== null) {
+  } else if (path === "transform.anchor" && typeof value === "object" && value !== null) {
     next.transform.anchor = value as Vec2;
-  } else if (path === 'transform.scale' && typeof value === 'object' && value !== null) {
+  } else if (path === "transform.scale" && typeof value === "object" && value !== null) {
     next.transform.scale = value as Vec2;
-  } else if (path === 'collider.width' && next.collider?.shape === 'box' && typeof value === 'number') {
+  } else if (path === "collider.width" && next.collider?.shape === "box" && typeof value === "number") {
     next.collider.width = value;
-  } else if (path === 'collider.height' && next.collider?.shape === 'box' && typeof value === 'number') {
+  } else if (path === "collider.height" && next.collider?.shape === "box" && typeof value === "number") {
     next.collider.height = value;
-  } else if (path === 'collider.radius' && next.collider?.shape === 'circle' && typeof value === 'number') {
+  } else if (path === "collider.radius" && next.collider?.shape === "circle" && typeof value === "number") {
     next.collider.radius = value;
-  } else if (path === 'collider.offset' && next.collider && typeof value === 'object' && value !== null) {
+  } else if (path === "collider.offset" && next.collider && typeof value === "object" && value !== null) {
     next.collider.offset = value as Vec2;
   }
   return next;
@@ -80,7 +71,7 @@ function applyDraftValueToState(
  * - Draft drags stay out of Lit outer-shell re-renders and coalesce into one
  *   committed `OverrideOp` per property on `pointerup`.
  */
-@customElement('entity-composer')
+@customElement("entity-composer")
 export class EntityComposer extends LitElement {
   static override styles = css`
     :host {
@@ -210,7 +201,7 @@ export class EntityComposer extends LitElement {
   private draftEntity: EntityGizmoState | null = null;
   private dragState:
     | {
-        mode: 'handle';
+        mode: "handle";
         handleId: GizmoHandleId;
         entityId: string;
         startEntity: EntityGizmoState;
@@ -218,7 +209,7 @@ export class EntityComposer extends LitElement {
         coalesceKey: string;
       }
     | {
-        mode: 'pan';
+        mode: "pan";
         startScreen: Vec2;
         startPan: Vec2;
       }
@@ -226,19 +217,25 @@ export class EntityComposer extends LitElement {
 
   private dragCounter = 0;
 
+  private graphic: PreviewGraphic | null = null;
+  private graphicKey = "";
+  private graphicError: string | null = null;
+  /** Canvas snippets the user chose to run. Editing a snippet asks again. */
+  private readonly allowedSnippets = new Set<string>();
+
   override connectedCallback(): void {
     super.connectedCallback();
     this.bindStore();
   }
 
   override willUpdate(changed: Map<PropertyKey, unknown>): void {
-    if (changed.has('store')) {
+    if (changed.has("store")) {
       this.bindStore();
     }
   }
 
   override firstUpdated(): void {
-    const canvas = this.renderRoot.querySelector<HTMLCanvasElement>('canvas');
+    const canvas = this.renderRoot.querySelector<HTMLCanvasElement>("canvas");
     const rect = this.getBoundingClientRect();
     const width = rect.width > 0 ? rect.width : 640;
     const height = rect.height > 0 ? rect.height : 400;
@@ -246,11 +243,12 @@ export class EntityComposer extends LitElement {
 
     if (canvas) {
       this.preview = new ExcaliburEntityPreview(canvas, { width, height });
+      this.graphicKey = "";
       this.syncPreview();
     }
 
-    if (typeof ResizeObserver !== 'undefined') {
-      this.resizeObserver = new ResizeObserver((entries) => {
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(entries => {
         const entry = entries[0];
         if (!entry) return;
         const w = Math.max(1, entry.contentRect.width);
@@ -288,7 +286,7 @@ export class EntityComposer extends LitElement {
         this.requestUpdate();
       }
     };
-    this.unsubscribers = [this.store.subscribe('project', rerender)];
+    this.unsubscribers = [this.store.subscribe("project", rerender)];
   }
 
   private unbindStore(): void {
@@ -301,11 +299,63 @@ export class EntityComposer extends LitElement {
     if (this.draftEntity) return this.draftEntity;
     const resolved = this.store?.getActiveEntityResolved();
     if (!resolved) return null;
-    return readEntityGizmoState(resolved.data);
+    const state = readEntityGizmoState(resolved.data);
+    if (this.graphic) state.bodySize = { width: this.graphic.width, height: this.graphic.height };
+    return state;
+  }
+
+  private activeGraphicsRecipe(): GraphicsRecipe | undefined {
+    const ref = this.store?.getActiveEntityResolved()?.data["graphicsRef"];
+    return typeof ref === "string" ? this.store.project.registry.getGraphics(ref) : undefined;
+  }
+
+  private needsPermission(recipe: GraphicsRecipe | undefined): boolean {
+    return recipe?.type === "canvas" && !this.allowedSnippets.has(recipe.snippet);
+  }
+
+  private runSnippet(snippet: string): void {
+    this.allowedSnippets.add(snippet);
+    this.syncPreview();
+    this.requestUpdate();
+  }
+
+  /** Rebuilds the graphic only when the recipe, its sheet or the permission changes. */
+  private syncGraphic(): void {
+    const recipe = this.activeGraphicsRecipe();
+    const sheet = recipe?.type === "animation" ? this.store.project.registry.getGraphics(recipe.sheetId) : undefined;
+    const blocked = this.needsPermission(recipe);
+    const key = recipe ? JSON.stringify([recipe, sheet, blocked]) : "";
+    if (key === this.graphicKey) return;
+
+    this.graphicKey = key;
+    this.graphic = null;
+    this.graphicError = null;
+    this.preview?.setGraphic(null);
+    if (recipe && !blocked) void this.loadGraphic(recipe, key);
+    this.requestUpdate();
+  }
+
+  private async loadGraphic(recipe: GraphicsRecipe, key: string): Promise<void> {
+    try {
+      const graphic = await buildPreviewGraphic(recipe, {
+        find: id => this.store.project.registry.getGraphics(id),
+        readAsset: path => this.store.readAsset(path),
+      });
+      // The selection may have changed while the image was loading.
+      if (key !== this.graphicKey) return;
+      this.graphic = graphic;
+      this.preview?.setGraphic(graphic);
+      this.syncPreview();
+    } catch (error) {
+      if (key !== this.graphicKey) return;
+      this.graphicError = error instanceof Error ? error.message : "Could not load the graphic.";
+    }
+    this.requestUpdate();
   }
 
   private syncPreview(): void {
     if (!this.preview) return;
+    this.syncGraphic();
     this.preview.syncCamera(this.cam);
     this.preview.syncEntity(this.getActiveEntityState());
   }
@@ -338,7 +388,7 @@ export class EntityComposer extends LitElement {
     if (event.button === 1 || event.altKey) {
       event.preventDefault();
       this.dragState = {
-        mode: 'pan',
+        mode: "pan",
         startScreen: screenPt,
         startPan: { ...this.cam.pan },
       };
@@ -358,7 +408,7 @@ export class EntityComposer extends LitElement {
     const startWorld = screenToWorld(screenPt, this.cam);
     this.draftEntity = structuredClone(entity);
     this.dragState = {
-      mode: 'handle',
+      mode: "handle",
       handleId: hitHandle,
       entityId,
       startEntity: structuredClone(entity),
@@ -375,7 +425,7 @@ export class EntityComposer extends LitElement {
 
     if (!this.dragState) return;
 
-    if (this.dragState.mode === 'pan') {
+    if (this.dragState.mode === "pan") {
       const dx = screenPt.x - this.dragState.startScreen.x;
       const dy = screenPt.y - this.dragState.startScreen.y;
       this.cam = {
@@ -390,22 +440,13 @@ export class EntityComposer extends LitElement {
       return;
     }
 
-    const updates = computeGizmoDragUpdates(
-      this.dragState.handleId,
-      this.dragState.startEntity,
-      this.dragState.startWorld,
-      worldPt,
-      { shiftKey: event.shiftKey },
-    );
+    const updates = computeGizmoDragUpdates(this.dragState.handleId, this.dragState.startEntity, this.dragState.startWorld, worldPt, {
+      shiftKey: event.shiftKey,
+    });
     let nextDraft = this.dragState.startEntity;
     for (const u of updates) {
       nextDraft = applyDraftValueToState(nextDraft, u.path, u.value);
-      this.store.stageEntityDraft(
-        this.dragState.entityId,
-        u.path,
-        u.value,
-        this.dragState.coalesceKey,
-      );
+      this.store.stageEntityDraft(this.dragState.entityId, u.path, u.value, this.dragState.coalesceKey);
     }
     this.draftEntity = nextDraft;
     this.syncPreview();
@@ -419,7 +460,7 @@ export class EntityComposer extends LitElement {
     this.draftEntity = null;
     this.removeWindowDragListeners();
 
-    if (state.mode === 'handle') {
+    if (state.mode === "handle") {
       this.store.commitEntityDrafts(state.entityId);
       this.syncPreview();
       this.requestUpdate();
@@ -427,13 +468,13 @@ export class EntityComposer extends LitElement {
   };
 
   private addWindowDragListeners(): void {
-    window.addEventListener('pointermove', this.onWindowPointerMove);
-    window.addEventListener('pointerup', this.onWindowPointerUp);
+    window.addEventListener("pointermove", this.onWindowPointerMove);
+    window.addEventListener("pointerup", this.onWindowPointerUp);
   }
 
   private removeWindowDragListeners(): void {
-    window.removeEventListener('pointermove', this.onWindowPointerMove);
-    window.removeEventListener('pointerup', this.onWindowPointerUp);
+    window.removeEventListener("pointermove", this.onWindowPointerMove);
+    window.removeEventListener("pointerup", this.onWindowPointerUp);
   }
 
   private renderGrid() {
@@ -448,8 +489,8 @@ export class EntityComposer extends LitElement {
       lines.push(svg`
         <line
           x1=${sx} y1="0" x2=${sx} y2=${this.cam.height}
-          stroke=${wx === 0 ? 'rgba(239, 98, 98, 0.45)' : 'rgba(255, 255, 255, 0.05)'}
-          stroke-width=${wx === 0 ? '1.2' : '1'}
+          stroke=${wx === 0 ? "rgba(239, 98, 98, 0.45)" : "rgba(255, 255, 255, 0.05)"}
+          stroke-width=${wx === 0 ? "1.2" : "1"}
         />
       `);
     }
@@ -460,8 +501,8 @@ export class EntityComposer extends LitElement {
       lines.push(svg`
         <line
           x1="0" y1=${sy} x2=${this.cam.width} y2=${sy}
-          stroke=${wy === 0 ? 'rgba(91, 214, 138, 0.45)' : 'rgba(255, 255, 255, 0.05)'}
-          stroke-width=${wy === 0 ? '1.2' : '1'}
+          stroke=${wy === 0 ? "rgba(91, 214, 138, 0.45)" : "rgba(255, 255, 255, 0.05)"}
+          stroke-width=${wy === 0 ? "1.2" : "1"}
         />
       `);
     }
@@ -482,8 +523,9 @@ export class EntityComposer extends LitElement {
         stroke-dasharray="4 3"
       />
 
-      ${geom.colliderBoxCorners
-        ? svg`
+      ${
+        geom.colliderBoxCorners
+          ? svg`
             <polygon
               data-gizmo="collider-box"
               points=${cornersToSvgPoints(geom.colliderBoxCorners)}
@@ -492,10 +534,12 @@ export class EntityComposer extends LitElement {
               stroke-width="1.5"
             />
           `
-        : nothing}
+          : nothing
+      }
 
-      ${geom.colliderCircleRadiusPx !== undefined
-        ? svg`
+      ${
+        geom.colliderCircleRadiusPx !== undefined
+          ? svg`
             <circle
               data-gizmo="collider-circle"
               cx=${geom.colliderCenter.x}
@@ -506,7 +550,8 @@ export class EntityComposer extends LitElement {
               stroke-width="1.5"
             />
           `
-        : nothing}
+          : nothing
+      }
 
       <line
         x1=${geom.rotationStemStart.x}
@@ -517,8 +562,8 @@ export class EntityComposer extends LitElement {
         stroke-width="1.5"
       />
 
-      ${geom.handles.map((h) => {
-        if (h.id === 'anchor') {
+      ${geom.handles.map(h => {
+        if (h.id === "anchor") {
           return svg`
             <g class="handle" data-handle="anchor" style="cursor: ${h.cursor}">
               <circle cx=${h.pos.x} cy=${h.pos.y} r="6" fill="rgba(18,21,29,0.75)" stroke="#f59e0b" stroke-width="1.5" />
@@ -527,7 +572,7 @@ export class EntityComposer extends LitElement {
             </g>
           `;
         }
-        if (h.id === 'rotation') {
+        if (h.id === "rotation") {
           return svg`
             <circle
               class="handle"
@@ -538,7 +583,7 @@ export class EntityComposer extends LitElement {
             />
           `;
         }
-        if (h.id === 'scale-corner') {
+        if (h.id === "scale-corner") {
           return svg`
             <rect
               class="handle"
@@ -568,7 +613,8 @@ export class EntityComposer extends LitElement {
     const entityState = this.getActiveEntityState();
     const snippetRef = rawEntity?.snippetRef;
     const driftReport = entityId ? this.store.project.snippetReports[entityId] : undefined;
-    const driftStatus = driftReport?.status ?? 'ok';
+    const driftStatus = driftReport?.status ?? "ok";
+    const recipe = this.activeGraphicsRecipe();
 
     return html`
       <canvas></canvas>
@@ -591,13 +637,17 @@ export class EntityComposer extends LitElement {
 
       <div class="hud-top">
         <div class="hud-chip">
-          <strong>${rawEntity?.name ?? entityId ?? 'No Entity'}</strong>
+          <strong>${rawEntity?.name ?? entityId ?? "No Entity"}</strong>
           ${entityState
             ? html`<span class="muted">
-                rot ${Math.round(radToDeg(entityState.transform.rotation))}° ·
-                scale ${entityState.transform.scale.x.toFixed(2)}, ${entityState.transform.scale.y.toFixed(2)} ·
-                anchor ${entityState.transform.anchor.x.toFixed(2)}, ${entityState.transform.anchor.y.toFixed(2)}
+                rot ${Math.round(radToDeg(entityState.transform.rotation))}° · scale ${entityState.transform.scale.x.toFixed(2)},
+                ${entityState.transform.scale.y.toFixed(2)} · anchor ${entityState.transform.anchor.x.toFixed(2)},
+                ${entityState.transform.anchor.y.toFixed(2)}
               </span>`
+            : nothing}
+          ${this.graphicError ? html`<span role="alert">${this.graphicError}</span>` : nothing}
+          ${recipe?.type === "canvas" && this.needsPermission(recipe)
+            ? html`<button class="snippet-badge" @click=${() => this.runSnippet(recipe.snippet)}>Run canvas snippet</button>`
             : nothing}
         </div>
 
@@ -609,7 +659,7 @@ export class EntityComposer extends LitElement {
                 title="Jump to linked snippet in Script tab"
                 @click=${() => jumpToSnippetCommand(this.store, snippetRef.path)}
               >
-                <span class="dot ${driftStatus === 'drifted' ? 'drifted' : driftStatus === 'missing' ? 'missing' : ''}"></span>
+                <span class="dot ${driftStatus === "drifted" ? "drifted" : driftStatus === "missing" ? "missing" : ""}"></span>
                 <span>${snippetRef.className ?? snippetRef.path}</span>
                 <span class="muted">${driftStatus}</span>
               </button>
@@ -618,7 +668,8 @@ export class EntityComposer extends LitElement {
       </div>
 
       <div class="hud-bottom">
-        Drag green handles: collider · yellow: rotate (Shift snaps 15°) · blue: scale (Shift uniform) · orange: anchor · Wheel: zoom · Alt+drag: pan
+        Drag green handles: collider · yellow: rotate (Shift snaps 15°) · blue: scale (Shift uniform) · orange: anchor · Wheel: zoom ·
+        Alt+drag: pan
       </div>
     `;
   }
