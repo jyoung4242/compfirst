@@ -127,7 +127,6 @@ export class GraphicsEditor extends LitElement {
   private unsubscribe: (() => void) | null = null;
 
   private draft: GraphicsDraft = emptyDraft(GraphicsType.Sprite);
-  private framesText = "0";
   /** Which recipe (and which version of it) the draft was loaded from. */
   private loadedKey: string | null = null;
   private error: string | null = null;
@@ -232,7 +231,6 @@ export class GraphicsEditor extends LitElement {
   private resetDraft(draft: GraphicsDraft): void {
     this.stop();
     this.draft = draft;
-    this.framesText = draft.type === GraphicsType.Animation ? draft.frames.join(", ") : "0";
     this.drawSnippet = null;
     this.error = null;
     this.tick = 0;
@@ -338,21 +336,28 @@ export class GraphicsEditor extends LitElement {
       const { originOffset: o, margin: m } = d.spacing;
       const { spriteWidth: w, spriteHeight: h } = d.grid;
       ctx.strokeStyle = "rgba(91, 157, 255, 0.75)";
-      for (let row = 0; row < rows; row++) {
-        for (let col = 0; col < columns; col++) {
-          ctx.strokeRect(o.x + col * (w + m.x) + 0.5, o.y + row * (h + m.y) + 0.5, w - 1, h - 1);
-        }
-      }
+      const views = d.sourceViews ?? Array.from({ length: columns * rows }, (_, index) => ({
+        x: o.x + (index % columns) * (w + m.x), y: o.y + Math.floor(index / columns) * (h + m.y), width: w, height: h,
+      }));
+      for (const view of views) ctx.strokeRect(view.x + 0.5, view.y + 0.5, view.width - 1, view.height - 1);
     } else {
       const sheet = this.find(d.sheetId);
       if (sheet?.type !== GraphicsType.SpriteSheet) return resize(0, 0);
       const { spriteWidth: w, spriteHeight: h } = sheet.grid;
       const { columns, rows } = sheetGrid(sheet, { width: image.naturalWidth, height: image.naturalHeight });
-      const index = d.frames[this.frameAt(d)];
+      const frame = d.frames[this.frameAt(d)];
       resize(w, h);
-      if (index === undefined || index >= columns * rows) return;
+      if (!frame || frame.frameIndex >= (sheet.sourceViews?.length ?? columns * rows)) return;
       const { originOffset: o, margin: m } = sheet.spacing;
-      ctx.drawImage(image, o.x + (index % columns) * (w + m.x), o.y + Math.floor(index / columns) * (h + m.y), w, h, 0, 0, w, h);
+      const view = sheet.sourceViews?.[frame.frameIndex] ?? {
+        x: o.x + (frame.frameIndex % columns) * (w + m.x), y: o.y + Math.floor(frame.frameIndex / columns) * (h + m.y), width: w, height: h,
+      };
+      resize(view.width, view.height);
+      ctx.save();
+      if (frame.flipH || d.flipH) ctx.translate(view.width, 0), ctx.scale(-1, 1);
+      if (frame.flipV || d.flipV) ctx.translate(0, view.height), ctx.scale(1, -1);
+      ctx.drawImage(image, view.x, view.y, view.width, view.height, 0, 0, view.width, view.height);
+      ctx.restore();
     }
   }
 
@@ -369,21 +374,28 @@ export class GraphicsEditor extends LitElement {
     return strategy === "Freeze" ? Math.min(this.tick, last) : this.tick;
   }
 
-  private togglePlay(duration: number): void {
+  private togglePlay(): void {
     if (this.playing) {
       this.stop();
     } else {
       this.playing = true;
       this.tick = 0;
-      this.timer = window.setInterval(
-        () => {
-          this.tick += 1;
-          this.requestUpdate();
-        },
-        Math.max(16, duration),
-      );
+      this.playNextFrame();
     }
     this.requestUpdate();
+  }
+
+  private playNextFrame(): void {
+    const d = this.draft;
+    if (!this.playing || d.type !== GraphicsType.Animation) return;
+    const position = this.frameAt(d);
+    const duration = d.frames[position]?.durationMs ?? 100;
+    this.timer = window.setTimeout(() => {
+      this.tick += 1;
+      if (d.strategy === "End" && this.tick >= d.frames.length) this.stop();
+      this.requestUpdate();
+      this.playNextFrame();
+    }, Math.max(16, duration));
   }
 
   private stop(): void {
@@ -492,6 +504,8 @@ export class GraphicsEditor extends LitElement {
         const setGrid = (u: Partial<typeof grid>) => this.patch({ grid: { ...grid, ...u } });
         const setOrigin = (u: Partial<typeof o>) => this.patch({ spacing: { ...spacing, originOffset: { ...o, ...u } } });
         const setMargin = (u: Partial<typeof m>) => this.patch({ spacing: { ...spacing, margin: { ...m, ...u } } });
+        const setSourceView = (index: number, updates: Partial<NonNullable<typeof d.sourceViews>[number]>) =>
+          this.patch({ sourceViews: d.sourceViews?.map((view, i) => (i === index ? { ...view, ...updates } : view)) });
         return html`
           ${this.imageField(d.assetPath)}
           <div class="form-row">
@@ -503,11 +517,29 @@ export class GraphicsEditor extends LitElement {
             ${this.numberField("Origin offset Y", o.y, y => setOrigin({ y }))}
             ${this.numberField("Margin X", m.x, x => setMargin({ x }))} ${this.numberField("Margin Y", m.y, y => setMargin({ y }))}
           </div>
+          ${this.toggle("Use manual source views", !!d.sourceViews, enabled =>
+            this.patch({ sourceViews: enabled ? [{ x: 0, y: 0, width: grid.spriteWidth, height: grid.spriteHeight }] : undefined }),
+          )}
+          ${d.sourceViews
+            ? html`
+                <h3>Manual frames</h3>
+                ${d.sourceViews.map((view, index) => html`<div class="form-row">
+                  ${this.numberField(`Frame ${index + 1} X`, view.x, x => setSourceView(index, { x }))}
+                  ${this.numberField("Y", view.y, y => setSourceView(index, { y }))}
+                  ${this.numberField("Width", view.width, width => setSourceView(index, { width }), 1)}
+                  ${this.numberField("Height", view.height, height => setSourceView(index, { height }), 1)}
+                  <button @click=${() => this.patch({ sourceViews: d.sourceViews!.filter((_, i) => i !== index) })} ?disabled=${d.sourceViews.length === 1}>Remove</button>
+                </div>`)}
+                <button @click=${() => this.patch({ sourceViews: [...d.sourceViews!, { x: 0, y: 0, width: grid.spriteWidth, height: grid.spriteHeight }] })}>+ Add manual frame</button>
+              `
+            : nothing}
         `;
       }
       case GraphicsType.Animation: {
         const sheets = this.sheets();
         if (sheets.length === 0) return html`<div class="muted">Create a SpriteSheet recipe first.</div>`;
+        const updateFrame = (index: number, updates: Partial<(typeof d.frames)[number]>) =>
+          this.patch({ frames: d.frames.map((frame, i) => (i === index ? { ...frame, ...updates } : frame)) });
         return html`
           ${this.selectField(
             "SpriteSheet",
@@ -515,26 +547,18 @@ export class GraphicsEditor extends LitElement {
             sheets.map(s => [s.id, s.name ?? s.id]),
             sheetId => this.patch({ sheetId }),
           )}
-          <label
-            >Frame indices
-            <input
-              .value=${this.framesText}
-              @input=${(e: Event) => {
-                this.framesText = (e.currentTarget as HTMLInputElement).value;
-                this.patch({ frames: this.framesText.split(",").map(f => (f.trim() ? Number(f) : NaN)) });
-              }}
-            />
-          </label>
+          <h3>Sequence</h3>
+          ${d.frames.map((frame, index) => html`
+            <div class="form-row">
+              ${this.numberField(`Frame ${index + 1}`, frame.frameIndex, frameIndex => updateFrame(index, { frameIndex }))}
+              ${this.numberField("Duration (ms)", frame.durationMs, durationMs => updateFrame(index, { durationMs }), 1)}
+              ${this.toggle("Flip H", frame.flipH, flipH => updateFrame(index, { flipH }))}
+              ${this.toggle("Flip V", frame.flipV, flipV => updateFrame(index, { flipV }))}
+              <button @click=${() => this.patch({ frames: d.frames.filter((_, i) => i !== index) })} ?disabled=${d.frames.length === 1}>Remove</button>
+            </div>
+          `)}
+          <button @click=${() => this.patch({ frames: [...d.frames, { frameIndex: 0, durationMs: d.frames.at(-1)?.durationMs ?? 100, flipH: false, flipV: false }] })}>+ Add Frame</button>
           <div class="form-row">
-            ${this.numberField(
-              "Frame duration (ms)",
-              d.frameDurationMs,
-              frameDurationMs => {
-                this.stop();
-                this.patch({ frameDurationMs });
-              },
-              1,
-            )}
             ${this.selectField(
               "Strategy",
               d.strategy,
@@ -544,8 +568,11 @@ export class GraphicsEditor extends LitElement {
                 this.patch({ strategy });
               },
             )}
+            ${this.toggle("Flip entire animation horizontally", d.flipH, flipH => this.patch({ flipH }))}
+            ${this.toggle("Flip entire animation vertically", d.flipV, flipV => this.patch({ flipV }))}
           </div>
-          <button @click=${() => this.togglePlay(d.frameDurationMs)}>${this.playing ? "Stop Preview" : "Play Preview"}</button>
+          <button @click=${() => this.togglePlay()}>${this.playing ? "Stop Preview" : "Play Preview"}</button>
+          <div class="muted">Preview frame ${Math.min(this.frameAt(d) + 1, d.frames.length)} / ${d.frames.length} · ${d.frames.reduce((total, frame) => total + frame.durationMs, 0)}ms cycle</div>
         `;
       }
       case GraphicsType.Canvas:

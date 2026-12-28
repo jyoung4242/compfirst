@@ -1,4 +1,4 @@
-import { Animation, AnimationStrategy, Canvas, ImageSource, Sprite, type Graphic } from "excalibur";
+import { Animation, AnimationStrategy, Canvas, ImageFiltering, ImageSource, Sprite, type Graphic } from "excalibur";
 import type { GraphicsRecipe, SpriteSheetRecipe } from "@compfirst/core";
 
 export interface PreviewGraphic {
@@ -29,7 +29,11 @@ async function loadImage(path: string, sources: GraphicSources) {
     const element = new Image();
     element.src = url;
     await element.decode();
-    return { source: ImageSource.fromHtmlImageElement(element), width: element.naturalWidth, height: element.naturalHeight };
+    return {
+      source: ImageSource.fromHtmlImageElement(element, { filtering: ImageFiltering.Pixel }),
+      width: element.naturalWidth,
+      height: element.naturalHeight,
+    };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -43,21 +47,22 @@ async function loadSheetFrames(sheet: SpriteSheetRecipe, sources: GraphicSources
     Math.max(0, Math.floor((length - offset + gap) / (size + gap)));
   const columns = sheet.grid.columns || fit(image.width, o.x, width, m.x);
   const rows = sheet.grid.rows || fit(image.height, o.y, height, m.y);
+  const sourceViews = sheet.sourceViews;
 
   const frame = (index: number) =>
-    index < columns * rows
+    sourceViews?.[index] || index < columns * rows
       ? new Sprite({
           image: image.source,
-          sourceView: {
-            x: o.x + (index % columns) * (width + m.x),
-            y: o.y + Math.floor(index / columns) * (height + m.y),
-            width,
-            height,
-          },
-          destSize: { width, height },
+          sourceView: sourceViews?.[index] ?? {
+              x: o.x + (index % columns) * (width + m.x),
+              y: o.y + Math.floor(index / columns) * (height + m.y),
+              width,
+              height,
+            },
+          destSize: sourceViews?.[index] ?? { width, height },
         })
       : null;
-  return { frame, width, height };
+  return { frame, width: sourceViews?.[0]?.width ?? width, height: sourceViews?.[0]?.height ?? height };
 }
 
 /** Turns a recipe into an Excalibur graphic. Canvas snippets are compiled here, so gate the call. */
@@ -79,16 +84,20 @@ export async function buildPreviewGraphic(recipe: GraphicsRecipe, sources: Graph
       const sheet = sources.find(recipe.sheetId);
       if (sheet?.type !== "spritesheet") throw new Error(`Spritesheet "${recipe.sheetId}" was not found.`);
       const { frame, width, height } = await loadSheetFrames(sheet, sources);
-      const frames = recipe.frames.map(index => {
-        const graphic = frame(index);
-        if (!graphic) throw new Error(`Frame ${index} is outside the spritesheet.`);
-        return { graphic, duration: recipe.frameDurationMs };
+      const frames = recipe.frames.map(spec => {
+        const source = frame(spec.frameIndex);
+        if (!source) throw new Error(`Frame ${spec.frameIndex} is outside the spritesheet.`);
+        const graphic = source.clone();
+        graphic.flipHorizontal = spec.flipH;
+        graphic.flipVertical = spec.flipV;
+        return { graphic, duration: spec.durationMs };
       });
       const graphic = new Animation({
         frames,
-        frameDuration: recipe.frameDurationMs,
         strategy: AnimationStrategy[recipe.strategy],
       });
+      graphic.flipHorizontal = recipe.flipH;
+      graphic.flipVertical = recipe.flipV;
       return { graphic, width, height };
     }
     case "canvas": {

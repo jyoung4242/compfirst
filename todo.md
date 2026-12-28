@@ -1,3 +1,4 @@
-- sprites rendered blurry in entity renderer
-- switching entities doesn't clear old graphic
--
+- flesh out components
+- set new defaults
+- establish scene management
+- establish animation workflows

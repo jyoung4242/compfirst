@@ -43,15 +43,26 @@ const SpriteSheetRecipeSchema = GraphicsBaseSchema.extend({
   /** rows/columns of 0 mean "as many as fit in the image". */
   grid: z.object({ rows: whole, columns: whole, spriteWidth: positive, spriteHeight: positive }),
   spacing: z.object({ originOffset: PointSchema, margin: PointSchema }),
+  /** Optional irregular slices; when present these replace the regular grid. */
+  sourceViews: z.array(PointSchema.merge(SizeSchema)).min(1).optional(),
+});
+
+const AnimationFrameSchema = z.object({
+  frameIndex: whole,
+  durationMs: z.number().finite().positive(),
+  flipH: z.boolean().default(false),
+  flipV: z.boolean().default(false),
 });
 
 const AnimationRecipeSchema = GraphicsBaseSchema.extend({
   type: z.literal(GraphicsType.Animation),
   /** id of a spritesheet recipe. */
   sheetId: createRecipeIdSchema("graphics"),
-  frames: z.array(whole).min(1),
-  frameDurationMs: z.number().finite().positive(),
+  /** Ordered source frames with independent timing and optional mirroring. */
+  frames: z.array(AnimationFrameSchema).min(1),
   strategy: z.enum(["Loop", "End", "Freeze", "PingPong"]).default("Loop"),
+  flipH: z.boolean().default(false),
+  flipV: z.boolean().default(false),
 });
 
 const CanvasRecipeSchema = GraphicsBaseSchema.extend({
@@ -103,7 +114,15 @@ export function emptyDraft(type: GraphicsType, assetPath = "", sheetId = ""): Gr
         spacing: { originOffset: { x: 0, y: 0 }, margin: { x: 0, y: 0 } },
       };
     case GraphicsType.Animation:
-      return { type, name: "", sheetId, frames: [0], frameDurationMs: 100, strategy: "Loop" };
+      return {
+        type,
+        name: "",
+        sheetId,
+        frames: [{ frameIndex: 0, durationMs: 100, flipH: false, flipV: false }],
+        strategy: "Loop",
+        flipH: false,
+        flipV: false,
+      };
     case GraphicsType.Canvas:
       return {
         type,
@@ -188,9 +207,10 @@ export function migrateGraphics(old: LegacyGraphicsRecipe): GraphicsRecipe[] {
       type: GraphicsType.Animation,
       name: `${name} ${key}`,
       sheetId: old.id,
-      frames: a.frames,
-      frameDurationMs: a.frameDurationMs ?? 100,
+      frames: a.frames.map(frameIndex => ({ frameIndex, durationMs: a.frameDurationMs ?? 100, flipH: false, flipV: false })),
       strategy: a.loop === false ? "Freeze" : "Loop",
+      flipH: false,
+      flipV: false,
     };
   });
   return [sheet, ...converted].map(r => GraphicsRecipeSchema.parse(r));
