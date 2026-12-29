@@ -319,6 +319,50 @@ export class EditorStore {
       this.emit("session");
     }
   }
+  /** Registers a blank entity, marks it unsaved and makes it active. */
+  createEntity(rawName: string): string {
+    const name = rawName.trim();
+    if (!name) throw new Error("Entity name cannot be empty.");
+    const baseSlug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]+/g, "_")
+        .replace(/^[_\-.]+|[_\-.]+$/g, "") || "entity";
+    const usedPaths = new Set(Object.values(this.projectState.recipePaths));
+    let suffix = 1;
+    let recipeId: string;
+    let recipePath: string;
+    while (true) {
+      const slug = suffix === 1 ? baseSlug : `${baseSlug}_${suffix}`;
+      recipeId = `entity:${slug}`;
+      recipePath = normalizeRecipePath(`recipes/entities/${slug}.recipe.json`);
+      if (!this.projectState.registry.has(recipeId) && !usedPaths.has(recipePath)) break;
+      suffix += 1;
+    }
+
+    const validated = validateRecipe({
+      schemaVersion: 1,
+      id: recipeId,
+      kind: "entity",
+      name,
+      transform: { pos: { x: 0, y: 0 }, rotation: 0, scale: { x: 1, y: 1 }, anchor: { x: 0.5, y: 0.5 } },
+    });
+    if (!validated.ok || !validated.data) {
+      throw new Error(`Cannot create entity recipe "${recipeId}": it failed validation.`);
+    }
+    const registered = this.projectState.registry.register(validated.data);
+    if (!registered.ok) {
+      throw new Error(registered.diagnostics[0]?.message ?? `Cannot create entity recipe "${recipeId}".`);
+    }
+    this.projectState = {
+      ...this.projectState,
+      recipePaths: { ...this.projectState.recipePaths, [recipeId]: recipePath },
+    };
+    this.markRecipeDirty(recipeId, true);
+    this.revalidateRegistryDiagnostics();
+    this.setActiveEntity(recipeId);
+    return recipeId;
+  }
 
   /** Registers an empty scene, marks it unsaved and makes it active. */
   createScene(rawName: string): string {
@@ -373,6 +417,27 @@ export class EditorStore {
 
   getSceneRaw(sceneId: string): SceneRecipe | undefined {
     return this.projectState.registry.getScene(sceneId);
+  }
+
+  getDefaultSceneId(): string | null {
+    const scenes = this.projectState.registry.list("scene");
+    const flagged = scenes.find(s => this.getSceneRaw(s.id)?.isDefault);
+    return flagged?.id ?? scenes[0]?.id ?? null;
+  }
+
+  setDefaultScene(sceneId: string): boolean {
+    if (!this.getSceneRaw(sceneId)) return false;
+    for (const { id } of this.projectState.registry.list("scene")) {
+      const scene = this.getSceneRaw(id)!;
+      const shouldBeDefault = id === sceneId;
+      if (Boolean(scene.isDefault) === shouldBeDefault) continue;
+      const next = structuredClone(scene);
+      if (shouldBeDefault) next.isDefault = true;
+      else delete next.isDefault;
+      if (!this.commitUpdatedRecipe(next as unknown as Record<string, unknown>)) return false;
+      this.markRecipeDirty(id, true);
+    }
+    return true;
   }
 
   getActiveSceneResolved(): ResolvedScene | null {
@@ -1472,13 +1537,13 @@ export class EditorStore {
         }
       }
     }
-
+    const defaultSceneId = registry.list("scene").find(s => registry.getScene(s.id)?.isDefault)?.id ?? null;
     diagnostics.push(...registry.validateAll());
     this.projectState = {
       ...this.projectState,
       registry,
       recipePaths,
-      activeSceneId: this.projectState.activeSceneId ?? firstSceneId,
+      activeSceneId: this.projectState.activeSceneId ?? defaultSceneId ?? firstSceneId,
       activeEntityId: this.projectState.activeEntityId ?? firstEntityId,
       activeTileMapId: this.projectState.activeTileMapId ?? firstTileMapId,
       activeTileLayerId: this.projectState.activeTileLayerId ?? firstTileLayerId,

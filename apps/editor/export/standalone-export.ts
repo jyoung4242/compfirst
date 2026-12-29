@@ -1,20 +1,14 @@
-import { strToU8, zipSync } from 'fflate';
-import {
-  buildScenePlan,
-  type Recipe,
-} from '@compfirst/core';
-import {
-  normalizeAssetPath,
-  normalizeRecipePath,
-  normalizeSnippetPath,
-} from '@compfirst/adapters';
-import type { EditorStore } from '../store/store.js';
-import runtimeTemplate from './runtime-template.js?raw';
+import { strToU8, zipSync } from "fflate";
+import { buildScenePlan, type Recipe } from "@compfirst/core";
+import { normalizeAssetPath, normalizeRecipePath, normalizeSnippetPath } from "@compfirst/adapters";
+import type { EditorStore } from "../store/store.js";
+import runtimeTemplate from "./runtime-template.js?raw";
 
 const EXPORT_README = `CompFirst standalone scene export
 
 Open index.html from a local static web server. The included runtime is Excalibur.js.
 scene-plan.json is resolved with CompFirst core's scene resolver and factory.
+It holds the boot scene; scene-plans.json holds every scene, keyed by id.
 Linked entity snippets are transpiled to JavaScript and included with their TypeScript sources.
 The Excalibur.js runtime license is included under runtime/LICENSE.md.
 `;
@@ -41,31 +35,25 @@ const EXPORT_HTML = `<!doctype html>
 `;
 
 function toArchiveBytes(value: string | Uint8Array): Uint8Array {
-  return typeof value === 'string' ? strToU8(value) : new Uint8Array(value);
+  return typeof value === "string" ? strToU8(value) : new Uint8Array(value);
 }
 
 function safeRecipePath(store: EditorStore, recipe: Recipe): string {
   const currentPath = store.project.recipePaths[recipe.id];
   if (currentPath) return normalizeRecipePath(currentPath);
-  const slug = recipe.id.slice(recipe.id.indexOf(':') + 1);
+  const slug = recipe.id.slice(recipe.id.indexOf(":") + 1);
   return normalizeRecipePath(`recipes/${recipe.kind}/${slug}.recipe.json`);
 }
 
 function rewriteSnippetImports(source: string, snippetPath: string): string {
-  const output = source.replace(
-    /(\bfrom\s*['"])excalibur(['"])/g,
-    '$1../runtime/excalibur.min.js$2',
-  );
+  const output = source.replace(/(\bfrom\s*['"])excalibur(['"])/g, "$1../runtime/excalibur.min.js$2");
   const modulePaths = [...output.matchAll(/(?:\bfrom\s*|\bimport\s*)['"]([^'"]+)['"]/g)]
-    .map((match) => match[1]!)
-    .filter((path) => path !== '../runtime/excalibur.min.js');
-  const dynamicImports = [...output.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)]
-    .map((match) => match[1]!);
+    .map(match => match[1]!)
+    .filter(path => path !== "../runtime/excalibur.min.js");
+  const dynamicImports = [...output.matchAll(/\b(?:import|require)\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map(match => match[1]!);
   modulePaths.push(...dynamicImports);
   if (modulePaths.length > 0) {
-    throw new Error(
-      `Cannot export snippet "${snippetPath}": unsupported runtime import "${modulePaths[0]}".`,
-    );
+    throw new Error(`Cannot export snippet "${snippetPath}": unsupported runtime import "${modulePaths[0]}".`);
   }
   return output;
 }
@@ -79,18 +67,25 @@ export async function buildStandaloneZip(
   const scene = store.project.registry.getScene(sceneId);
   if (!scene) throw new Error(`Cannot export: scene "${sceneId}" is not loaded.`);
 
-  const errors = store.project.registry.validateAll().filter((item) => item.severity === 'error');
+  const errors = store.project.registry.validateAll().filter(item => item.severity === "error");
   if (errors.length > 0) {
     throw new Error(`Cannot export while the project has errors: ${errors[0]!.message}`);
   }
 
-  const plan = buildScenePlan(store.project.registry, sceneId, 'runtime-export');
+  // `sceneId` is the boot scene; every other scene is planned alongside it.
+  const plan = buildScenePlan(store.project.registry, sceneId, "runtime-export");
+  const scenePlans: Record<string, typeof plan> = { [sceneId]: plan };
+  for (const { id } of store.project.registry.list("scene")) {
+    if (id !== sceneId) scenePlans[id] = buildScenePlan(store.project.registry, id, "runtime-export");
+  }
+  const plans = Object.values(scenePlans);
   const files: Record<string, Uint8Array> = {
-    'index.html': strToU8(EXPORT_HTML),
-    'scene-plan.json': strToU8(`${JSON.stringify(plan, null, 2)}\n`),
-    'README.txt': strToU8(EXPORT_README),
-    'runtime/excalibur.min.js': new Uint8Array(runtimeBundle),
-    'runtime/LICENSE.md': new Uint8Array(runtimeLicense),
+    "index.html": strToU8(EXPORT_HTML),
+    "scene-plan.json": strToU8(`${JSON.stringify(plan, null, 2)}\n`),
+    "scene-plans.json": strToU8(`${JSON.stringify({ defaultSceneId: sceneId, scenes: scenePlans }, null, 2)}\n`),
+    "README.txt": strToU8(EXPORT_README),
+    "runtime/excalibur.min.js": new Uint8Array(runtimeBundle),
+    "runtime/LICENSE.md": new Uint8Array(runtimeLicense),
   };
 
   for (const recipe of store.project.registry.list()) {
@@ -98,24 +93,27 @@ export async function buildStandaloneZip(
     files[path] = strToU8(`${JSON.stringify(recipe, null, 2)}\n`);
   }
 
-  const requiredAssetPaths = new Set(store.project.assetPaths.map((path) => normalizeAssetPath(path)));
-  for (const graphics of Object.values(plan.graphics ?? {})) {
-    requiredAssetPaths.add(normalizeAssetPath(graphics.assetPath));
-  }
-  for (const reference of [
-    ...plan.entities.map((entity) => entity.graphicsRef),
-    ...plan.tilemaps.map((tilemap) => tilemap.graphicsRef),
-  ]) {
-    if (reference && !reference.startsWith('graphics:')) {
-      requiredAssetPaths.add(normalizeAssetPath(reference));
+  const requiredAssetPaths = new Set(store.project.assetPaths.map(path => normalizeAssetPath(path)));
+  for (const scenePlan of plans) {
+    for (const graphics of Object.values(scenePlan.graphics ?? {})) {
+      requiredAssetPaths.add(normalizeAssetPath(graphics.assetPath));
+    }
+    for (const reference of [
+      ...scenePlan.entities.map(entity => entity.graphicsRef),
+      ...scenePlan.tilemaps.map(tilemap => tilemap.graphicsRef),
+    ]) {
+      if (reference && !reference.startsWith("graphics:")) {
+        requiredAssetPaths.add(normalizeAssetPath(reference));
+      }
     }
   }
   for (const path of [...requiredAssetPaths].sort((a, b) => a.localeCompare(b))) {
     files[path] = await store.readAsset(path);
   }
 
+  const entities = plans.flatMap(scenePlan => scenePlan.entities);
   const linkedSnippets = new Map<string, string>();
-  for (const entity of plan.entities) {
+  for (const entity of entities) {
     if (!entity.snippetPath) continue;
     const path = normalizeSnippetPath(entity.snippetPath);
     if (linkedSnippets.has(path)) continue;
@@ -125,7 +123,7 @@ export async function buildStandaloneZip(
     linkedSnippets.set(path, content);
   }
 
-  const typescript = await import('typescript');
+  const typescript = await import("typescript");
   const snippetPathMap = new Map<string, string>();
   const snippetImports: string[] = [];
   const snippetMapEntries: string[] = [];
@@ -139,13 +137,9 @@ export async function buildStandaloneZip(
       reportDiagnostics: true,
       fileName: path,
     });
-    const diagnostic = transpiled.diagnostics?.find(
-      (item) => item.category === typescript.DiagnosticCategory.Error,
-    );
+    const diagnostic = transpiled.diagnostics?.find(item => item.category === typescript.DiagnosticCategory.Error);
     if (diagnostic) {
-      throw new Error(
-        `Cannot export snippet "${path}": ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, '\n')}`,
-      );
+      throw new Error(`Cannot export snippet "${path}": ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
     }
 
     const outputPath = `snippets_compiled/${snippetIndex}.js`;
@@ -159,27 +153,27 @@ export async function buildStandaloneZip(
     snippetIndex += 1;
   }
 
-  for (const entity of plan.entities) {
+  for (const entity of entities) {
     if (entity.snippetPath && !snippetPathMap.has(normalizeSnippetPath(entity.snippetPath))) {
       throw new Error(`Cannot export: snippet "${entity.snippetPath}" was not compiled.`);
     }
   }
 
-  files['game.js'] = strToU8(
+  files["game.js"] = strToU8(
     runtimeTemplate
-      .replace('/* COMPFIRST_SNIPPET_IMPORTS */', snippetImports.join('\n'))
-      .replace('/* COMPFIRST_SNIPPET_MAP */', snippetMapEntries.join(',\n')),
+      .replace("/* COMPFIRST_SNIPPET_IMPORTS */", snippetImports.join("\n"))
+      .replace("/* COMPFIRST_SNIPPET_MAP */", snippetMapEntries.join(",\n")),
   );
   return zipSync(files, { level: 6 });
 }
 
 export async function downloadStandaloneZip(store: EditorStore, sceneId: string): Promise<string> {
-  const response = await fetch('/runtime/excalibur.min.js');
+  const response = await fetch("/runtime/excalibur.min.js");
   if (!response.ok) {
     throw new Error(`Could not load the Excalibur runtime bundle (${response.status}).`);
   }
   const runtimeBundle = new Uint8Array(await response.arrayBuffer());
-  const licenseResponse = await fetch('/runtime/LICENSE.md');
+  const licenseResponse = await fetch("/runtime/LICENSE.md");
   if (!licenseResponse.ok) {
     throw new Error(`Could not load the Excalibur runtime license (${licenseResponse.status}).`);
   }
@@ -187,9 +181,9 @@ export async function downloadStandaloneZip(store: EditorStore, sceneId: string)
   const archive = await buildStandaloneZip(store, sceneId, runtimeBundle, runtimeLicense);
   const buffer = new Uint8Array(archive.byteLength);
   buffer.set(archive);
-  const url = URL.createObjectURL(new Blob([buffer.buffer], { type: 'application/zip' }));
-  const anchor = document.createElement('a');
-  const sceneName = sceneId.replace(/^scene:/, '');
+  const url = URL.createObjectURL(new Blob([buffer.buffer], { type: "application/zip" }));
+  const anchor = document.createElement("a");
+  const sceneName = sceneId.replace(/^scene:/, "");
   anchor.href = url;
   anchor.download = `${sceneName}-standalone.zip`;
   anchor.click();

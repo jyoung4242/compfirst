@@ -79,6 +79,8 @@ export class LevelEditor extends LitElement {
   private viewport = { pan: { x: 450, y: 280 }, zoom: 1 };
   private shownSceneId: string | null = null;
   private spacePressed = false;
+  /** Entity picked in the toolbar; `null` follows the active entity. */
+  private spawnEntityId: string | null = null;
   private panGesture: { startPointer: { x: number; y: number }; startPan: { x: number; y: number } } | null = null;
   private dragSlot: {
     id: string;
@@ -160,13 +162,27 @@ export class LevelEditor extends LitElement {
     return this.store.project.activeSceneId;
   }
 
+  private getSpawnEntityId(): string | null {
+    const entities = this.store.project.registry.list("entity");
+    const wanted = this.spawnEntityId ?? this.store.project.activeEntityId;
+    return entities.find(entity => entity.id === wanted)?.id ?? entities[0]?.id ?? null;
+  }
+
   private addSpawnSlot(): void {
     const sceneId = this.getSceneId();
-    if (!sceneId) return;
-    const entity = this.store.project.registry.list("entity")[0];
-    if (!entity) return;
-    const count = Object.keys(this.store.getSceneRaw(sceneId)?.slots ?? {}).length;
-    this.store.addSceneEntitySlot(sceneId, `spawn_${count + 1}`, entity.id, { x: 64 + count * 24, y: 64 });
+    const entityId = this.getSpawnEntityId();
+    if (!sceneId || !entityId) return;
+    const slots = this.store.getSceneRaw(sceneId)?.slots ?? {};
+    let n = 1;
+    while (slots[`spawn_${n}`]) n += 1;
+    this.store.addSceneEntitySlot(sceneId, `spawn_${n}`, entityId, { x: 40 + n * 24, y: 64 });
+  }
+
+  private getSlotLabel(slotId: string): string {
+    const sceneId = this.getSceneId();
+    const ref = sceneId ? this.store.getSceneRaw(sceneId)?.slots[slotId]?.entityRef : undefined;
+    if (!ref) return slotId;
+    return `${slotId} · ${this.store.project.registry.getEntity(ref)?.name ?? ref}`;
   }
 
   private startSlotDrag(event: PointerEvent, slotId: string, pos: { x: number; y: number }): void {
@@ -373,6 +389,7 @@ export class LevelEditor extends LitElement {
     const slots = Object.values(resolved.slots).filter(slot => resolved.layers[slot.layer]?.visible !== false);
     const width = 900;
     const height = 560;
+    const spawnEntityId = this.getSpawnEntityId();
     const worldTransform = `translate(450 280) scale(${this.viewport.zoom}) translate(${-this.viewport.pan.x} ${-this.viewport.pan.y})`;
 
     return html`
@@ -446,7 +463,7 @@ export class LevelEditor extends LitElement {
               @pointerdown=${(event: PointerEvent) => this.startSlotDrag(event, slot.slotId, pos)}
             >
               <circle cx=${pos.x} cy=${pos.y} r="12" fill="rgba(245,185,66,.20)" stroke="#f5c96b" stroke-width="2"/>
-              <text x=${pos.x + 16} y=${pos.y + 4} fill="#f5c96b" font-size="11">${slot.slotId}</text>
+              <text x=${pos.x + 16} y=${pos.y + 4} fill="#f5c96b" font-size="11">${this.getSlotLabel(slot.slotId)}</text>
             </g>
           `;
           })}
@@ -548,7 +565,33 @@ export class LevelEditor extends LitElement {
             .list("scene")
             .map(scene => html` <option value=${scene.id} ?selected=${scene.id === sceneId}>${scene.name ?? scene.id}</option> `)}
         </select>
-        <button @click=${() => this.addSpawnSlot()} data-action="add-slot">Add Entity Slot</button>
+        <button
+          ?disabled=${isRunning || this.store.getSceneRaw(sceneId)?.isDefault}
+          @click=${() => this.store.setDefaultScene(sceneId)}
+        >
+          ${this.store.getSceneRaw(sceneId)?.isDefault ? "Default Scene ✓" : "Set as Default"}
+        </button>
+        <select
+          aria-label="Entity to spawn"
+          data-action="select-spawn-entity"
+          ?disabled=${spawnEntityId === null}
+          @change=${(event: Event) => {
+            const select = event.target as HTMLSelectElement;
+            this.spawnEntityId = select.value;
+            this.requestUpdate();
+            select.blur();
+          }}
+        >
+          ${spawnEntityId === null ? html`<option>No entities</option>` : nothing}
+          ${this.store.project.registry
+            .list("entity")
+            .map(
+              entity => html`
+                <option value=${entity.id} ?selected=${entity.id === spawnEntityId}>${entity.name ?? entity.id}</option>
+              `,
+            )}
+        </select>
+        <button ?disabled=${spawnEntityId === null} @click=${() => this.addSpawnSlot()} data-action="add-slot">Add Entity Slot</button>
         <button
           data-action="capture-camera"
           ?disabled=${this.store.session.playMode === "stopped"}

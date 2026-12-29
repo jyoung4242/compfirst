@@ -143,6 +143,7 @@ export class EntityComposer extends LitElement {
       color: #e6eaf2;
       font-size: 11px;
       cursor: pointer;
+      pointer-events: auto;
     }
 
     .snippet-badge:hover {
@@ -186,6 +187,7 @@ export class EntityComposer extends LitElement {
       display: flex;
       align-items: center;
       justify-content: center;
+      gap: 8px;
       font-size: 12px;
       color: #9aa4b8;
     }
@@ -302,6 +304,16 @@ export class EntityComposer extends LitElement {
     const state = readEntityGizmoState(resolved.data);
     if (this.graphic) state.bodySize = { width: this.graphic.width, height: this.graphic.height };
     return state;
+  }
+
+  private handleEntityCreate(): void {
+    const name = window.prompt("New entity name");
+    if (!name?.trim()) return;
+    try {
+      this.store.createEntity(name);
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not create entity: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private activeGraphicsRecipe(): GraphicsRecipe | undefined {
@@ -633,7 +645,10 @@ export class EntityComposer extends LitElement {
               ${this.renderGizmoOverlay(entityState)}
             </svg>
           `
-        : html`<div class="empty">Select an entity recipe in the Object Tree to compose.</div>`}
+        : html`<div class="empty">
+            <span>Select an entity in the Object Tree, or</span>
+            <button class="snippet-badge" @click=${() => this.handleEntityCreate()}>New Entity</button>
+          </div>`}
 
       <div class="hud-top">
         <div class="hud-chip">
@@ -649,6 +664,7 @@ export class EntityComposer extends LitElement {
           ${recipe?.type === "canvas" && this.needsPermission(recipe)
             ? html`<button class="snippet-badge" @click=${() => this.runSnippet(recipe.snippet)}>Run canvas snippet</button>`
             : nothing}
+          ${entityState ? html`<button class="snippet-badge" @click=${() => this.handleEntityCreate()}>New Entity</button>` : nothing}
         </div>
 
         ${snippetRef
