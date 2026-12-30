@@ -1,4 +1,4 @@
 - flesh out components
 - set new defaults
-- zip project export
-- persistence
+- electron build then persistence
+- snippets testing
