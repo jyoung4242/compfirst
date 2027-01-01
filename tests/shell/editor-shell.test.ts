@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryFileSystemAdapter } from '@compfirst/adapters';
 import { EditorStore } from '../../apps/editor/store/store.js';
 import '../../apps/editor/shell/editor-shell.js';
 import type { EditorShell } from '../../apps/editor/shell/editor-shell.js';
@@ -29,7 +30,7 @@ describe('<editor-shell> integration & event contracts', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders 4-region frame with both docks and all 6 tabs visible', async () => {
+  it('renders 4-region frame with both docks and all editor tabs visible', async () => {
     const { el, tabBar } = await mountShell();
 
     expect(el.shadowRoot!.querySelector('editor-header')).not.toBeNull();
@@ -37,25 +38,111 @@ describe('<editor-shell> integration & event contracts', () => {
     expect(el.shadowRoot!.querySelector('[data-dock="inspector"]')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-mode-host')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-footer-nav')).not.toBeNull();
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(6);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(8);
+    expect(tabBar.shadowRoot!.querySelector('[data-tab="inputMap"]')?.textContent).toContain('Input Map');
   });
 
   it('focuses center tabs without hiding them and updates spatial readout gating', async () => {
     const { el, footer, tabBar } = await mountShell();
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).not.toBeNull();
 
-    // Switch to script (non-spatial) -> spatial readout disappears, all 6 tabs remain
+    // Switch to script (non-spatial) -> spatial readout disappears, all tabs remain
     (tabBar.shadowRoot!.querySelector('[data-tab="script"]') as HTMLButtonElement).click();
     await flush(el);
 
     expect(el.store.layout.tabs.activeTab).toBe('script');
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(6);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(8);
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).toBeNull();
 
     // Switch to graphics (spatial) -> spatial readout returns
     (tabBar.shadowRoot!.querySelector('[data-tab="graphics"]') as HTMLButtonElement).click();
     await flush(el);
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).not.toBeNull();
+  });
+
+  it('mounts the Input Map tab and retains edits when switching tabs', async () => {
+    const { el, tabBar } = await mountShell();
+    const focus = async (id: string) => {
+      (tabBar.shadowRoot!.querySelector(`[data-tab="${id}"]`) as HTMLButtonElement).click();
+      await flush(el);
+      const modeHost = el.shadowRoot!.querySelector('editor-mode-host') as HTMLElement & { updateComplete: Promise<boolean> };
+      await modeHost.updateComplete;
+      return modeHost;
+    };
+
+    let modeHost = await focus('inputMap');
+    let inputMap = modeHost.shadowRoot!.querySelector('input-mapper-tab') as HTMLElement & { updateComplete: Promise<boolean> };
+    expect(inputMap).not.toBeNull();
+    await inputMap.updateComplete;
+    (inputMap.shadowRoot!.querySelector('.actions-header button') as HTMLButtonElement).click();
+    await inputMap.updateComplete;
+
+    await focus('level');
+    modeHost = await focus('inputMap');
+    inputMap = modeHost.shadowRoot!.querySelector('input-mapper-tab') as HTMLElement & { updateComplete: Promise<boolean> };
+    await inputMap.updateComplete;
+    expect(inputMap.shadowRoot!.querySelector('[aria-label="Action name"]')).not.toBeNull();
+  });
+
+  it('creates a component from the Components tab composer', async () => {
+    const store = new EditorStore({ adapter: new MemoryFileSystemAdapter() });
+    const { el, tabBar } = await mountShell(store);
+
+    (tabBar.shadowRoot!.querySelector('[data-tab="components"]') as HTMLButtonElement).click();
+    await flush(el);
+
+    const modeHost = el.shadowRoot!.querySelector('editor-mode-host') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await modeHost.updateComplete;
+
+    expect(el.shadowRoot!.querySelector('component-composer')).toBeNull();
+    const composer = modeHost.shadowRoot!.querySelector('component-composer') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    expect(composer).not.toBeNull();
+    await composer.updateComplete;
+
+    (composer.shadowRoot!.querySelector('.empty button') as HTMLButtonElement).click();
+    await flush(el);
+    await composer.updateComplete;
+
+    const componentId = store.project.activeComponentId;
+    expect(componentId).toBeTruthy();
+    expect(store.getComponentRaw(componentId!)?.name).toBe('New Component');
+    expect(composer.shadowRoot!.querySelector<HTMLInputElement>('.section-body input')?.value).toBe('New Component');
+
+    const objectTree = el.shadowRoot!.querySelector('entity-object-tree') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await objectTree.updateComplete;
+    expect(objectTree.shadowRoot!.querySelector(`[data-component-select="${componentId}"]`)?.textContent).toContain(
+      'New Component',
+    );
+
+    const classNameInput = composer.shadowRoot!.querySelector<HTMLInputElement>('[aria-label="Snippet class name"]')!;
+    classNameInput.value = 'HealthComponent';
+    classNameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await composer.updateComplete;
+
+    const snippetPath = 'snippets/new_component.snippet.ts';
+    const snippetActivated = new Promise<void>(resolve => {
+      const unsubscribe = store.subscribe('project', () => {
+        if (store.project.activeSnippetPath === snippetPath) {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    (composer.shadowRoot!.querySelector('[data-testid="component-snippet-create"]') as HTMLButtonElement).click();
+    await snippetActivated;
+    await flush(el);
+
+    expect(store.getSnippetContent(snippetPath)).toContain('export class HealthComponent');
+    expect(store.layout.tabs.activeTab).toBe('script');
+    expect(el.shadowRoot!.querySelector(`[data-snippet-select="${snippetPath}"]`)?.textContent).toContain(
+      'HealthComponent',
+    );
   });
 
   it('hides docks via Footer pills and enforces last-tab guardrail toast', async () => {
@@ -65,7 +152,7 @@ describe('<editor-shell> integration & event contracts', () => {
     await flush(el);
     expect(el.shadowRoot!.querySelector('[data-dock="objectTree"]')).toBeNull();
 
-    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script']) {
+    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'inputMap']) {
       (footer.shadowRoot!.querySelector(`[data-tab-toggle="${id}"]`) as HTMLButtonElement).click();
       await flush(el);
     }

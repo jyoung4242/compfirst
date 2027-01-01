@@ -1,4 +1,3 @@
-- flesh out components
 - set new defaults
 - electron build then persistence
 - snippets testing

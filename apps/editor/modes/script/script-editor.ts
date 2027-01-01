@@ -342,8 +342,9 @@ export class ScriptEditor extends LitElement {
   override render() {
     const snippets = this.snippets;
     const path = this.store?.project.activeSnippetPath ?? this.activePath;
+    const reportRecipeId = this.activeSnippet?.entityIds[0] ?? this.activeSnippet?.componentIds?.[0];
     const report = path
-      ? this.store?.project.snippetReports[this.activeSnippet?.entityIds[0] ?? '']
+      ? this.store?.project.snippetReports[reportRecipeId ?? '']
       : undefined;
     const dirty = path ? this.store?.project.dirtySnippetPaths.includes(path) ?? false : false;
     const content = path ? this.store?.getSnippetContent(path) ?? '' : '';
@@ -420,7 +421,7 @@ export class ScriptEditor extends LitElement {
               <div class="message">
                 ${snippets.length
                   ? 'Choose a linked snippet to edit it.'
-                  : 'No entity snippets are linked yet. Link a .snippet.ts file from an entity recipe to edit it here.'}
+                  : 'No entity or component snippets are linked yet. Create one from a recipe to edit it here.'}
               </div>
             `}
 

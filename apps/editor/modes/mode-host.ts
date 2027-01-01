@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import type { EditorTabId } from "@compfirst/adapters";
+import type { ComponentRecipe } from "@compfirst/core";
 import { TAB_LABELS, isSpatialMode } from "../store/layout.js";
 import type { EditorStore } from "../store/store.js";
 import "./entity/entity-composer.js";
@@ -9,10 +10,15 @@ import "./tilemap/tilemap-editor.js";
 import "./script/script-editor.js";
 import "./assets/asset-browser.js";
 import "./graphics/graphics-editor.js";
+import "./components/component-composer.js";
+import "./input-mapper/input-mapper-tab.js";
+import { createDefaultInputMapConfig, type InputMapConfig } from "./input-mapper/input-mapper.types.js";
 
 const MODE_DESCRIPTIONS: Record<EditorTabId, string> = {
   level: "Scene layout board with tilemap attachments, entity slots, bindPort tethers, and camera frustum (Phase 3).",
   entity: "Isolated Entity Composer at (0, 0) with collider, anchor, rotation, and scale gizmos (Phase 2).",
+  components: "Reusable component definitions with typed properties, default values, and optional snippet implementation.",
+  inputMap: "Author and export context-based keyboard, gamepad, and pointer input mappings.",
   tilemap: "Decoupled TileMap recipe authoring with grid metrics, layers, IntGrid masks, and exported ports (Phase 3).",
   graphics: "Reusable spritesheet recipes, frame slicing, and animation preview.",
   assets: "Import and browse project images, audio, and fonts.",
@@ -82,6 +88,8 @@ export class EditorModeHost extends LitElement {
 
   @property({ type: String }) activeTab: EditorTabId = "level";
   @property({ attribute: false }) store?: EditorStore;
+  @property({ attribute: false }) component: ComponentRecipe | null = null;
+  @property({ attribute: false }) inputMapConfig: InputMapConfig = createDefaultInputMapConfig();
 
   private handlePointerMove(event: PointerEvent): void {
     if (!this.store || !isSpatialMode(this.activeTab)) return;
@@ -97,6 +105,12 @@ export class EditorModeHost extends LitElement {
     }
     if (this.activeTab === "entity" && this.store) {
       return html`<entity-composer .store=${this.store}></entity-composer>`;
+    }
+    if (this.activeTab === "components" && this.store) {
+      return html`<component-composer .recipe=${this.component}></component-composer>`;
+    }
+    if (this.activeTab === "inputMap") {
+      return html`<input-mapper-tab .config=${this.inputMapConfig}></input-mapper-tab>`;
     }
     if (this.activeTab === "tilemap" && this.store) {
       return html`<tilemap-editor .store=${this.store}></tilemap-editor>`;
