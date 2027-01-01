@@ -1,4 +1,4 @@
-import type { Diagnostic } from '@compfirst/core';
+import type { Diagnostic } from "@compfirst/core";
 import {
   DEFAULT_EDITOR_SHELL_LAYOUT,
   DEFAULT_INSPECTOR_WIDTH,
@@ -8,30 +8,27 @@ import {
   MIN_DOCK_WIDTH,
   type EditorShellLayout,
   type EditorTabId,
-} from '@compfirst/adapters';
+} from "@compfirst/adapters";
 
-export const SPATIAL_MODES: ReadonlySet<EditorTabId> = new Set<EditorTabId>([
-  'level',
-  'entity',
-  'tilemap',
-  'graphics',
-]);
+export const SPATIAL_MODES: ReadonlySet<EditorTabId> = new Set<EditorTabId>(["level", "entity", "tilemap", "graphics"]);
 
 export const TAB_LABELS: Readonly<Record<EditorTabId, string>> = {
-  level: 'Level',
-  entity: 'Entity',
-  tilemap: 'TileMap',
-  graphics: 'Graphics',
-  assets: 'Assets',
-  script: 'Script',
+  level: "Level",
+  entity: "Entity",
+  tilemap: "TileMap",
+  graphics: "Graphics",
+  assets: "Assets",
+  script: "Script",
+  components: "Components",
+  inputMap: "Input Map",
 };
 
-export type DockId = 'objectTree' | 'inspector';
+export type DockId = "objectTree" | "inspector";
 
 export interface LayoutMutationResult {
   layout: EditorShellLayout;
   changed: boolean;
-  reason?: 'LAST_TAB_GUARDRAIL' | 'TAB_HIDDEN' | 'NO_OP';
+  reason?: "LAST_TAB_GUARDRAIL" | "TAB_HIDDEN" | "NO_OP";
 }
 
 export function isSpatialMode(tab: EditorTabId): boolean {
@@ -77,10 +74,10 @@ export function normalizeLayout(input?: Partial<EditorShellLayout>): EditorShell
   };
 
   // Guarantee at least one visible tab.
-  const visibleTabs = next.tabs.order.filter((id) => next.tabs.visible[id]);
+  const visibleTabs = next.tabs.order.filter(id => next.tabs.visible[id]);
   if (visibleTabs.length === 0) {
     next.tabs.visible.level = true;
-    next.tabs.activeTab = 'level';
+    next.tabs.activeTab = "level";
     return next;
   }
 
@@ -114,7 +111,7 @@ export function clampDockWidth(width: number): number {
 }
 
 export function getVisibleTabs(layout: EditorShellLayout): EditorTabId[] {
-  return layout.tabs.order.filter((id) => layout.tabs.visible[id]);
+  return layout.tabs.order.filter(id => layout.tabs.visible[id]);
 }
 
 /**
@@ -122,10 +119,10 @@ export function getVisibleTabs(layout: EditorShellLayout): EditorTabId[] {
  */
 export function focusTab(layout: EditorShellLayout, tabId: EditorTabId): LayoutMutationResult {
   if (!layout.tabs.visible[tabId]) {
-    return { layout, changed: false, reason: 'TAB_HIDDEN' };
+    return { layout, changed: false, reason: "TAB_HIDDEN" };
   }
   if (layout.tabs.activeTab === tabId) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
   const next = cloneLayout(layout);
   next.tabs.activeTab = tabId;
@@ -138,13 +135,9 @@ export function focusTab(layout: EditorShellLayout, tabId: EditorTabId): LayoutM
  * - Hiding a non-active tab keeps current `activeTab`.
  * - Hiding the active tab falls back to nearest LEFT (previous) visible tab, then RIGHT.
  */
-export function setTabVisibility(
-  layout: EditorShellLayout,
-  tabId: EditorTabId,
-  visible: boolean,
-): LayoutMutationResult {
+export function setTabVisibility(layout: EditorShellLayout, tabId: EditorTabId, visible: boolean): LayoutMutationResult {
   if (layout.tabs.visible[tabId] === visible) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
 
   const next = cloneLayout(layout);
@@ -152,7 +145,7 @@ export function setTabVisibility(
   if (!visible) {
     const visibleTabs = getVisibleTabs(layout);
     if (visibleTabs.length <= 1 && visibleTabs[0] === tabId) {
-      return { layout, changed: false, reason: 'LAST_TAB_GUARDRAIL' };
+      return { layout, changed: false, reason: "LAST_TAB_GUARDRAIL" };
     }
 
     next.tabs.visible[tabId] = false;
@@ -194,18 +187,14 @@ export function setTabVisibility(
 }
 
 /** Reorders `tabs.order` by moving `fromTab` to the index of `toTab`. */
-export function reorderTabs(
-  layout: EditorShellLayout,
-  fromTab: EditorTabId,
-  toTab: EditorTabId,
-): LayoutMutationResult {
+export function reorderTabs(layout: EditorShellLayout, fromTab: EditorTabId, toTab: EditorTabId): LayoutMutationResult {
   if (fromTab === toTab) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
   const fromIdx = layout.tabs.order.indexOf(fromTab);
   const toIdx = layout.tabs.order.indexOf(toTab);
   if (fromIdx === -1 || toIdx === -1) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
 
   const next = cloneLayout(layout);
@@ -216,29 +205,21 @@ export function reorderTabs(
   return { layout: next, changed: true };
 }
 
-export function setDockVisibility(
-  layout: EditorShellLayout,
-  dock: DockId,
-  visible: boolean,
-): LayoutMutationResult {
-  const key = dock === 'objectTree' ? 'objectTreeVisible' : 'inspectorVisible';
+export function setDockVisibility(layout: EditorShellLayout, dock: DockId, visible: boolean): LayoutMutationResult {
+  const key = dock === "objectTree" ? "objectTreeVisible" : "inspectorVisible";
   if (layout.docks[key] === visible) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
   const next = cloneLayout(layout);
   next.docks[key] = visible;
   return { layout: next, changed: true };
 }
 
-export function setDockWidth(
-  layout: EditorShellLayout,
-  dock: DockId,
-  width: number,
-): LayoutMutationResult {
+export function setDockWidth(layout: EditorShellLayout, dock: DockId, width: number): LayoutMutationResult {
   const clamped = clampDockWidth(width);
-  const key = dock === 'objectTree' ? 'objectTreeWidth' : 'inspectorWidth';
+  const key = dock === "objectTree" ? "objectTreeWidth" : "inspectorWidth";
   if (layout.docks[key] === clamped) {
-    return { layout, changed: false, reason: 'NO_OP' };
+    return { layout, changed: false, reason: "NO_OP" };
   }
   const next = cloneLayout(layout);
   next.docks[key] = clamped;
@@ -253,24 +234,24 @@ export function setDockWidth(
  * - entity errors -> `entity`
  */
 export function resolveIssueTargetTab(diagnostics: readonly Diagnostic[]): EditorTabId {
-  if (diagnostics.length === 0) return 'level';
+  if (diagnostics.length === 0) return "level";
   const sorted = [...diagnostics].sort((a, b) => {
-    const rank = (s: Diagnostic['severity']) => (s === 'error' ? 0 : s === 'warning' ? 1 : 2);
+    const rank = (s: Diagnostic["severity"]) => (s === "error" ? 0 : s === "warning" ? 1 : 2);
     return rank(a.severity) - rank(b.severity);
   });
   const first = sorted[0]!;
 
-  if (first.code.startsWith('SNIPPET_')) return 'script';
+  if (first.code.startsWith("SNIPPET_")) return "script";
   if (
-    first.code.startsWith('CAMERA_') ||
-    first.code.startsWith('SCENE_') ||
-    first.code.startsWith('BINDPORT_') ||
-    first.code === 'TILEMAP_METRIC_MISMATCH'
+    first.code.startsWith("CAMERA_") ||
+    first.code.startsWith("SCENE_") ||
+    first.code.startsWith("BINDPORT_") ||
+    first.code === "TILEMAP_METRIC_MISMATCH"
   ) {
-    return 'level';
+    return "level";
   }
-  if (first.recipeId?.startsWith('tilemap:')) return 'tilemap';
-  if (first.recipeId?.startsWith('entity:')) return 'entity';
-  if (first.recipeId?.startsWith('scene:')) return 'level';
-  return 'level';
+  if (first.recipeId?.startsWith("tilemap:")) return "tilemap";
+  if (first.recipeId?.startsWith("entity:")) return "entity";
+  if (first.recipeId?.startsWith("scene:")) return "level";
+  return "level";
 }

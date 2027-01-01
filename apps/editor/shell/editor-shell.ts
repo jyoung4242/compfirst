@@ -1,9 +1,12 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property } from "lit/decorators.js";
 import { DEFAULT_INSPECTOR_WIDTH, DEFAULT_OBJECT_TREE_WIDTH, type EditorShellLayout, type EditorTabId } from "@compfirst/adapters";
+import type { ComponentRecipe } from "@compfirst/core";
+
 import {
   focusEditorTab,
   jumpToFirstIssueTab,
+  jumpToSnippetCommand,
   redoCommand,
   reorderEditorTabs,
   resetPlayModeCommand,
@@ -13,9 +16,13 @@ import {
   setPlayModeCommand,
   undoCommand,
 } from "../store/commands.js";
+
 import { TAB_LABELS, clampDockWidth, getVisibleTabs, type DockId } from "../store/layout.js";
+
 import { EditorStore, type PlayModeState } from "../store/store.js";
 import { downloadStandaloneZip } from "../export/standalone-export.js";
+import { createDefaultInputMapConfig, type InputMapConfig } from "../modes/input-mapper/input-mapper.types.js";
+
 import type {
   DockResizeDetail,
   DockToggleDetail,
@@ -24,21 +31,24 @@ import type {
   TabReorderDetail,
   TabVisibilityChangeDetail,
 } from "./events.js";
+
 import "./editor-header.js";
 import "./editor-tab-bar.js";
 import "./editor-footer-nav.js";
+
 import "./entity-object-tree.js";
 import "./entity-inspector.js";
 import "./tilemap-object-tree.js";
 import "./tilemap-inspector.js";
 import "./level-object-tree.js";
 import "./level-inspector.js";
+
 import "../modes/mode-host.js";
 
 /**
- * Anchored 4-region IDE shell (`§4.1`):
+ * Anchored 4-region IDE shell:
  * Header, collapsible/resizable Object Tree, center focus-only tabs + mode host,
- * collapsible/resizable Inspector, and Footer (visibility pills + micro-telemetry).
+ * collapsible/resizable Inspector, and Footer.
  */
 @customElement("editor-shell")
 export class EditorShell extends LitElement {
@@ -176,6 +186,7 @@ export class EditorShell extends LitElement {
 
   private unsubscribers: Array<() => void> = [];
   private boundStore: EditorStore | null = null;
+
   private activeDrag: {
     dock: DockId;
     startX: number;
@@ -183,7 +194,9 @@ export class EditorShell extends LitElement {
     splitterEl: HTMLElement;
     lastWidth: number;
   } | null = null;
+
   private exportBusy = false;
+  private inputMapConfig: InputMapConfig = createDefaultInputMapConfig();
 
   override connectedCallback(): void {
     super.connectedCallback();
@@ -195,6 +208,7 @@ export class EditorShell extends LitElement {
     if (changed.has("store")) {
       this.bindStore(this.store);
     }
+
     this.applyDockWidthVars(this.store.layout);
   }
 
@@ -208,13 +222,16 @@ export class EditorShell extends LitElement {
   private readonly onKeyDown = (event: KeyboardEvent): void => {
     const isMod = event.ctrlKey || event.metaKey;
     if (!isMod) return;
+
     if (event.key.toLowerCase() === "s") {
       event.preventDefault();
       void this.handleSave();
       return;
     }
+
     const isTextEntry = event.composedPath().some(target => {
       if (!(target instanceof HTMLElement)) return false;
+
       return (
         target.tagName === "INPUT" ||
         target.tagName === "TEXTAREA" ||
@@ -223,7 +240,9 @@ export class EditorShell extends LitElement {
         target.classList.contains("monaco-editor")
       );
     });
+
     if (isTextEntry) return;
+
     if (event.key.toLowerCase() === "z" && !event.shiftKey) {
       event.preventDefault();
       undoCommand(this.store);
@@ -235,30 +254,39 @@ export class EditorShell extends LitElement {
 
   private bindStore(store: EditorStore): void {
     if (this.boundStore === store) return;
+
     this.cleanupStore();
     this.boundStore = store;
+
     const rerender = () => {
       this.applyDockWidthVars(store.layout);
       this.requestUpdate();
     };
+
     this.unsubscribers = [
       store.subscribe("layout", rerender),
       store.subscribe("project", rerender),
       store.subscribe("diagnostics", rerender),
       store.subscribe("session", rerender),
     ];
+
     this.applyDockWidthVars(store.layout);
   }
 
   private cleanupStore(): void {
-    for (const unsub of this.unsubscribers) unsub();
+    for (const unsub of this.unsubscribers) {
+      unsub();
+    }
+
     this.unsubscribers = [];
     this.boundStore = null;
   }
 
   private applyDockWidthVars(layout: EditorShellLayout): void {
     const leftWidth = layout.docks.objectTreeWidth ?? DEFAULT_OBJECT_TREE_WIDTH;
+
     const rightWidth = layout.docks.inspectorWidth ?? DEFAULT_INSPECTOR_WIDTH;
+
     this.style.setProperty("--object-tree-width", `${leftWidth}px`);
     this.style.setProperty("--inspector-width", `${rightWidth}px`);
   }
@@ -298,11 +326,60 @@ export class EditorShell extends LitElement {
   private handleSceneCreate(): void {
     const name = window.prompt("New scene name");
     if (!name?.trim()) return;
+
     try {
       this.store.createScene(name);
     } catch (error) {
       this.store.setGuardrailMessage(`Could not create scene: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /**
+   * Component Composer requests creation.
+   * The shell coordinates the request; the store owns the actual operation.
+   */
+  private handleComponentCreateRequest(): void {
+    try {
+      this.store.createComponent({
+        name: "New Component",
+        properties: {},
+      });
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not create component: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Component Composer reports an edited recipe.
+   * Convert the complete recipe into the draft expected by the store.
+   */
+  private handleComponentChange(event: CustomEvent<ComponentRecipe>): void {
+    const { id, kind, ...draft } = event.detail;
+
+    try {
+      this.store.updateComponent(id, draft);
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not update component: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async handleComponentSnippetCreateRequest(
+    event: CustomEvent<{ componentId: string; className: string }>,
+  ): Promise<void> {
+    try {
+      const path = await this.store.createSnippetForComponent(event.detail.componentId, event.detail.className);
+      jumpToSnippetCommand(this.store, path);
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not create component snippet: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private handleComponentSnippetOpenRequest(event: CustomEvent<{ path: string }>): void {
+    jumpToSnippetCommand(this.store, event.detail.path);
+  }
+
+  private handleInputMapConfigChange(event: CustomEvent<InputMapConfig>): void {
+    this.inputMapConfig = event.detail;
   }
 
   private async handleSave(): Promise<void> {
@@ -316,12 +393,15 @@ export class EditorShell extends LitElement {
 
   private async handleExport(): Promise<void> {
     const sceneId = this.store.project.activeSceneId;
+
     if (!sceneId) {
       this.store.setGuardrailMessage("Export failed: select a scene before exporting.");
       return;
     }
+
     this.exportBusy = true;
     this.requestUpdate();
+
     try {
       const fileName = await downloadStandaloneZip(this.store, sceneId);
       this.store.setGuardrailMessage(`Exported ${fileName}.`);
@@ -335,23 +415,30 @@ export class EditorShell extends LitElement {
 
   private readonly onSplitterMove = (event: PointerEvent): void => {
     if (!this.activeDrag) return;
+
     const delta = event.clientX - this.activeDrag.startX;
+
     const raw = this.activeDrag.dock === "objectTree" ? this.activeDrag.startWidth + delta : this.activeDrag.startWidth - delta;
+
     const clamped = clampDockWidth(raw);
     this.activeDrag.lastWidth = clamped;
 
     const varName = this.activeDrag.dock === "objectTree" ? "--object-tree-width" : "--inspector-width";
+
     this.style.setProperty(varName, `${clamped}px`);
   };
 
   private readonly onSplitterUp = (): void => {
     if (!this.activeDrag) return;
+
     const { dock, lastWidth, splitterEl } = this.activeDrag;
+
     splitterEl.classList.remove("active");
     this.activeDrag = null;
     this.cleanupSplitterListeners();
 
     resizeEditorDock(this.store, dock, lastWidth, true);
+
     this.dispatchEvent(
       new CustomEvent<DockResizeDetail>("dock-resize", {
         detail: { dock, width: lastWidth, commit: true },
@@ -368,13 +455,17 @@ export class EditorShell extends LitElement {
 
   private startSplitterDrag(dock: DockId, event: PointerEvent): void {
     event.preventDefault();
+
     const layout = this.store.layout;
+
     const startWidth =
       dock === "objectTree"
         ? (layout.docks.objectTreeWidth ?? DEFAULT_OBJECT_TREE_WIDTH)
         : (layout.docks.inspectorWidth ?? DEFAULT_INSPECTOR_WIDTH);
+
     const splitterEl = event.currentTarget as HTMLElement;
     splitterEl.classList.add("active");
+
     this.activeDrag = {
       dock,
       startX: event.clientX,
@@ -382,6 +473,7 @@ export class EditorShell extends LitElement {
       splitterEl,
       lastWidth: startWidth,
     };
+
     window.addEventListener("pointermove", this.onSplitterMove);
     window.addEventListener("pointerup", this.onSplitterUp);
   }
@@ -390,9 +482,11 @@ export class EditorShell extends LitElement {
     const recipes = this.store.project.registry.list();
     const graphics = this.store.project.registry.list("graphics");
     const assets = this.store.project.assetPaths;
+
     return html`
       <aside class="dock left" data-dock="objectTree">
         <div class="dock-header">Object Tree · ${TAB_LABELS[activeTab]}</div>
+
         <div class="dock-content">
           ${activeTab === "entity"
             ? html`<entity-object-tree .store=${this.store}></entity-object-tree>`
@@ -400,64 +494,66 @@ export class EditorShell extends LitElement {
               ? html`<level-object-tree .store=${this.store}></level-object-tree>`
               : activeTab === "tilemap"
                 ? html`<tilemap-object-tree .store=${this.store}></tilemap-object-tree>`
-                : activeTab === "graphics"
-                  ? graphics.length === 0
-                    ? html`<p>No graphics recipes yet.</p>`
-                    : graphics.map(
-                        recipe => html`
-                          <button
-                            class="tree-item"
-                            data-graphics-select=${recipe.id}
-                            aria-current=${this.store.project.activeGraphicsId === recipe.id ? "true" : "false"}
-                            @click=${() => this.store.setActiveGraphics(recipe.id)}
-                          >
-                            <span>${recipe.name ?? recipe.id}</span>
-                            <span class="tree-kind">graphics</span>
-                          </button>
-                        `,
-                      )
-                  : activeTab === "assets"
-                    ? assets.length === 0
-                      ? html`<p>No assets imported.</p>`
-                      : assets.map(
-                          path => html`
+                : activeTab === "components"
+                  ? html`<entity-object-tree .store=${this.store} .view=${"components"}></entity-object-tree>`
+                  : activeTab === "graphics"
+                    ? graphics.length === 0
+                      ? html`<p>No graphics recipes yet.</p>`
+                      : graphics.map(
+                          recipe => html`
                             <button
                               class="tree-item"
-                              data-asset-select=${path}
-                              aria-current=${this.store.project.activeAssetPath === path ? "true" : "false"}
-                              @click=${() => this.store.setActiveAssetPath(path)}
+                              data-graphics-select=${recipe.id}
+                              aria-current=${this.store.project.activeGraphicsId === recipe.id ? "true" : "false"}
+                              @click=${() => this.store.setActiveGraphics(recipe.id)}
                             >
-                              <span>${path.slice(path.lastIndexOf("/") + 1)}</span>
-                              <span class="tree-kind">${path.split("/")[1]}</span>
+                              <span>${recipe.name ?? recipe.id}</span>
+                              <span class="tree-kind">graphics</span>
                             </button>
                           `,
                         )
-                    : activeTab === "script"
-                      ? this.store.getLinkedSnippets().length === 0
-                        ? html`<p>No linked snippets.</p>`
-                        : this.store.getLinkedSnippets().map(
-                            snippet => html`
+                    : activeTab === "assets"
+                      ? assets.length === 0
+                        ? html`<p>No assets imported.</p>`
+                        : assets.map(
+                            path => html`
                               <button
                                 class="tree-item"
-                                data-snippet-select=${snippet.path}
-                                aria-current=${this.store.project.activeSnippetPath === snippet.path ? "true" : "false"}
-                                @click=${() => this.store.setActiveSnippetPath(snippet.path)}
+                                data-asset-select=${path}
+                                aria-current=${this.store.project.activeAssetPath === path ? "true" : "false"}
+                                @click=${() => this.store.setActiveAssetPath(path)}
                               >
-                                <span>${snippet.className ?? snippet.path}</span>
-                                <span class="tree-kind">${snippet.entityIds.length} linked</span>
+                                <span> ${path.slice(path.lastIndexOf("/") + 1)} </span>
+                                <span class="tree-kind"> ${path.split("/")[1]} </span>
                               </button>
                             `,
                           )
-                      : recipes.length === 0
-                        ? html`<p>No recipes loaded yet.</p>`
-                        : recipes.map(
-                            r => html`
-                              <div class="tree-item">
-                                <span>${r.name ?? r.id}</span>
-                                <span class="tree-kind">${r.kind}</span>
-                              </div>
-                            `,
-                          )}
+                      : activeTab === "script"
+                        ? this.store.getLinkedSnippets().length === 0
+                          ? html`<p>No linked snippets.</p>`
+                          : this.store.getLinkedSnippets().map(
+                              snippet => html`
+                                <button
+                                  class="tree-item"
+                                  data-snippet-select=${snippet.path}
+                                  aria-current=${this.store.project.activeSnippetPath === snippet.path ? "true" : "false"}
+                                  @click=${() => this.store.setActiveSnippetPath(snippet.path)}
+                                >
+                                  <span> ${snippet.className ?? snippet.path} </span>
+                                  <span class="tree-kind"> ${snippet.entityIds.length} linked </span>
+                                </button>
+                              `,
+                            )
+                        : recipes.length === 0
+                          ? html`<p>No recipes loaded yet.</p>`
+                          : recipes.map(
+                              recipe => html`
+                                <div class="tree-item">
+                                  <span> ${recipe.name ?? recipe.id} </span>
+                                  <span class="tree-kind"> ${recipe.kind} </span>
+                                </div>
+                              `,
+                            )}
         </div>
       </aside>
     `;
@@ -465,11 +561,14 @@ export class EditorShell extends LitElement {
 
   private renderInspector(activeTab: EditorTabId) {
     const selectedAsset = this.store.project.activeAssetPath;
+
     const graphicsId = this.store.project.activeGraphicsId;
     const graphics = graphicsId ? this.store.project.registry.getGraphics(graphicsId) : undefined;
+
     return html`
       <aside class="dock right" data-dock="inspector">
         <div class="dock-header">Inspector · ${TAB_LABELS[activeTab]}</div>
+
         <div class="dock-content">
           ${activeTab === "entity"
             ? html`<entity-inspector .store=${this.store}></entity-inspector>`
@@ -478,32 +577,35 @@ export class EditorShell extends LitElement {
               : activeTab === "tilemap"
                 ? html`<tilemap-inspector .store=${this.store}></tilemap-inspector>`
                 : activeTab === "script"
-                  ? html`
-                      <p>Script Editor</p>
-                      <p>${this.store.getLinkedSnippets().length} linked snippet files.</p>
-                      <p>TypeScript diagnostics appear below the source editor.</p>
-                    `
-                  : activeTab === "assets"
-                    ? selectedAsset
-                      ? html`
-                          <p>${selectedAsset}</p>
-                          <p>Type: ${selectedAsset.slice(selectedAsset.lastIndexOf(".") + 1).toUpperCase()}</p>
-                          <p>Assets are stored under the project <code>assets/</code> directory.</p>
-                        `
-                      : html`<p>Select or import an image, audio file, or font.</p>`
-                    : activeTab === "graphics"
-                      ? graphics
+                    ? html`
+                        <p>Script Editor</p>
+                        <p>${this.store.getLinkedSnippets().length} linked snippet files.</p>
+                        <p>TypeScript diagnostics appear below the source editor.</p>
+                      `
+                    : activeTab === "assets"
+                      ? selectedAsset
                         ? html`
-                            <p>${graphics.name ?? graphics.id}</p>
-                            <p>Source: ${graphics.assetPath}</p>
-                            <p>Frame: ${graphics.frameWidth} × ${graphics.frameHeight}</p>
-                            <p>${Object.keys(graphics.animations ?? {}).length} animations</p>
+                            <p>${selectedAsset}</p>
+                            <p>Type: ${selectedAsset.slice(selectedAsset.lastIndexOf(".") + 1).toUpperCase()}</p>
+                            <p>
+                              Assets are stored under the project
+                              <code>assets/</code> directory.
+                            </p>
                           `
-                        : html`<p>Create a graphics recipe from an imported image.</p>`
-                      : html`
-                          <p>Override gutter (base → variant → instance → bindPort) wires here in Phases 2–3.</p>
-                          <p>Active mode: <strong>${activeTab}</strong></p>
-                        `}
+                        : html` <p>Select or import an image, audio file, or font.</p> `
+                      : activeTab === "graphics"
+                        ? graphics
+                          ? html`
+                              <p>${graphics.name ?? graphics.id}</p>
+                              <p>Source: ${graphics.assetPath}</p>
+                              <p>Frame: ${graphics.frameWidth} × ${graphics.frameHeight}</p>
+                              <p>${Object.keys(graphics.animations ?? {}).length} animations</p>
+                            `
+                          : html` <p>Create a graphics recipe from an imported image.</p> `
+                        : html`
+                            <p>Override gutter (base → variant → instance → bindPort) wires here in Phases 2–3.</p>
+                            <p>Active mode: <strong>${activeTab}</strong></p>
+                          `}
         </div>
       </aside>
     `;
@@ -513,7 +615,9 @@ export class EditorShell extends LitElement {
     const layout = this.store.layout;
     const visibleTabs = getVisibleTabs(layout);
     const activeTab = layout.tabs.activeTab;
+
     const dirtyCount = this.store.project.dirtyRecipeIds.length + this.store.project.dirtySnippetPaths.length;
+
     const { errorCount, warningCount, items: diagnostics } = this.store.diagnostics;
 
     return html`
@@ -541,12 +645,13 @@ export class EditorShell extends LitElement {
         ${layout.docks.objectTreeVisible
           ? html`
               ${this.renderObjectTree(activeTab)}
+
               <div
                 class="splitter"
                 role="separator"
                 aria-orientation="vertical"
                 data-splitter="objectTree"
-                @pointerdown=${(e: PointerEvent) => this.startSplitterDrag("objectTree", e)}
+                @pointerdown=${(event: PointerEvent) => this.startSplitterDrag("objectTree", event)}
               ></div>
             `
           : nothing}
@@ -558,7 +663,18 @@ export class EditorShell extends LitElement {
             @tab-focus=${this.handleTabFocus}
             @tab-reorder=${this.handleTabReorder}
           ></editor-tab-bar>
-          <editor-mode-host .activeTab=${activeTab} .store=${this.store}></editor-mode-host>
+
+          <editor-mode-host
+            .activeTab=${activeTab}
+            .store=${this.store}
+            .component=${this.store.project.activeComponentId ? (this.store.getComponentRaw(this.store.project.activeComponentId) ?? null) : null}
+            .inputMapConfig=${this.inputMapConfig}
+            @component-create-request=${this.handleComponentCreateRequest}
+            @component-change=${this.handleComponentChange}
+            @component-snippet-create-request=${this.handleComponentSnippetCreateRequest}
+            @component-snippet-open-request=${this.handleComponentSnippetOpenRequest}
+            @config-changed=${this.handleInputMapConfigChange}
+          ></editor-mode-host>
         </main>
 
         ${layout.docks.inspectorVisible
@@ -568,8 +684,9 @@ export class EditorShell extends LitElement {
                 role="separator"
                 aria-orientation="vertical"
                 data-splitter="inspector"
-                @pointerdown=${(e: PointerEvent) => this.startSplitterDrag("inspector", e)}
+                @pointerdown=${(event: PointerEvent) => this.startSplitterDrag("inspector", event)}
               ></div>
+
               ${this.renderInspector(activeTab)}
             `
           : nothing}
@@ -593,6 +710,7 @@ export class EditorShell extends LitElement {
 
   private sessionToast() {
     const msg = this.store.session.lastGuardrailMessage;
+
     return msg ? html`<div class="toast" data-testid="guardrail-toast">${msg}</div>` : nothing;
   }
 }

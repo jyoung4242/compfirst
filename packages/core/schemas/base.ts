@@ -1,6 +1,6 @@
-import { z } from 'zod';
-import { isRecipeIdForKind } from '../types/common.js';
-import type { Diagnostic, RecipeKind, ValidationResult } from '../types/common.js';
+import { z } from "zod";
+import { isRecipeIdForKind } from "../types/common.js";
+import type { Diagnostic, RecipeKind, ValidationResult } from "../types/common.js";
 
 export const Vec2Schema = z.object({
   x: z.number().finite(),
@@ -14,13 +14,13 @@ export const RectSchema = z.object({
   height: z.number().finite().positive(),
 });
 
-export const RecipeKindSchema = z.enum(['entity', 'tilemap', 'scene', 'graphics']);
+export const RecipeKindSchema = z.enum(["entity", "tilemap", "scene", "graphics", "component", "actor", "screenelement"]);
 
 export function createRecipeIdSchema<K extends RecipeKind>(kind: K) {
   return z
     .string()
     .min(kind.length + 2)
-    .refine((value) => isRecipeIdForKind(value, kind), {
+    .refine(value => isRecipeIdForKind(value, kind), {
       message: `Recipe id must match "${kind}:<name>" (alphanumeric, "_", ".", "-" only).`,
     });
 }
@@ -40,16 +40,13 @@ export const RecipeBaseSchema = z.object({
   tags: z.array(z.string()).optional(),
 });
 
-export function zodIssuesToDiagnostics(
-  error: z.ZodError,
-  recipeId?: string,
-): Diagnostic[] {
-  return error.issues.map((issue) => {
+export function zodIssuesToDiagnostics(error: z.ZodError, recipeId?: string): Diagnostic[] {
+  return error.issues.map(issue => {
     const diag: Diagnostic = {
-      code: 'SCHEMA_VALIDATION_ERROR',
-      severity: 'error',
+      code: "SCHEMA_VALIDATION_ERROR",
+      severity: "error",
       message: issue.message,
-      path: issue.path.join('.'),
+      path: issue.path.join("."),
     };
     if (recipeId !== undefined) {
       diag.recipeId = recipeId;
@@ -73,9 +70,7 @@ export function validateWithSchema<T>(
   }
   const fallbackId =
     recipeIdHint ??
-    (typeof input === 'object' && input !== null && 'id' in input && typeof input.id === 'string'
-      ? input.id
-      : undefined);
+    (typeof input === "object" && input !== null && "id" in input && typeof input.id === "string" ? input.id : undefined);
   return {
     ok: false,
     diagnostics: zodIssuesToDiagnostics(result.error, fallbackId),

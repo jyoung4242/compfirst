@@ -1,14 +1,7 @@
-import { z } from 'zod';
-import type { DriftReport, Recipe, SnippetRef } from '@compfirst/core';
+import { z } from "zod";
+import type { DriftReport, Recipe, SnippetRef } from "@compfirst/core";
 
-export const EDITOR_TAB_IDS = [
-  'level',
-  'entity',
-  'tilemap',
-  'graphics',
-  'assets',
-  'script',
-] as const;
+export const EDITOR_TAB_IDS = ["level", "entity", "tilemap", "graphics", "assets", "script", "components", "inputMap"] as const;
 
 export type EditorTabId = (typeof EDITOR_TAB_IDS)[number];
 
@@ -30,10 +23,12 @@ export const EditorShellLayoutSchema = z.object({
     visible: z.object({
       level: z.boolean(),
       entity: z.boolean(),
+      components: z.boolean(),
       tilemap: z.boolean(),
       graphics: z.boolean(),
       assets: z.boolean(),
       script: z.boolean(),
+      inputMap: z.boolean(),
     }),
     order: z.array(EditorTabIdSchema),
     activeTab: EditorTabIdSchema,
@@ -53,13 +48,15 @@ export const DEFAULT_EDITOR_SHELL_LAYOUT: EditorShellLayout = {
     visible: {
       level: true,
       entity: true,
+      components: true,
       tilemap: true,
       graphics: true,
       assets: true,
       script: true,
+      inputMap: true,
     },
     order: [...EDITOR_TAB_IDS],
-    activeTab: 'level',
+    activeTab: "level",
   },
 };
 
@@ -85,31 +82,31 @@ export interface UpdaterActionResult {
   blockedReason?: string;
 }
 
-export type ProjectAssetKind = 'image' | 'audio' | 'font';
+export type ProjectAssetKind = "image" | "audio" | "font";
 
 const ASSET_EXTENSIONS: Record<ProjectAssetKind, readonly string[]> = {
-  image: ['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg'],
-  audio: ['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac'],
-  font: ['.ttf', '.otf', '.woff', '.woff2'],
+  image: [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg"],
+  audio: [".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac"],
+  font: [".ttf", ".otf", ".woff", ".woff2"],
 };
 
 const ASSET_MIME_TYPES: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.ogg': 'audio/ogg',
-  '.m4a': 'audio/mp4',
-  '.aac': 'audio/aac',
-  '.flac': 'audio/flac',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".mp3": "audio/mpeg",
+  ".wav": "audio/wav",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".aac": "audio/aac",
+  ".flac": "audio/flac",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
 };
 
 /**
@@ -139,23 +136,23 @@ export interface FileSystemAdapter {
   installUpdate(): Promise<UpdaterActionResult>;
 }
 
-export const LAYOUT_FILE_PATH = '.excalibur/layout.json';
-export const TYPES_DIR_PREFIX = '.excalibur/types/';
-export const RECIPES_DIR_PREFIX = 'recipes/';
-export const ASSETS_DIR_PREFIX = 'assets/';
+export const LAYOUT_FILE_PATH = ".excalibur/layout.json";
+export const TYPES_DIR_PREFIX = ".excalibur/types/";
+export const RECIPES_DIR_PREFIX = "recipes/";
+export const ASSETS_DIR_PREFIX = "assets/";
 
 /**
  * Normalizes Windows/POSIX separators into clean project-relative POSIX paths
  * and rejects traversal (`..`) segments escaping the project root.
  */
 export function normalizeProjectPath(raw: string): string {
-  const unified = raw.replace(/\\/g, '/').trim();
-  const segments = unified.split('/');
+  const unified = raw.replace(/\\/g, "/").trim();
+  const segments = unified.split("/");
   const resolved: string[] = [];
 
   for (const segment of segments) {
-    if (segment === '' || segment === '.') continue;
-    if (segment === '..') {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
       if (resolved.length === 0) {
         throw new Error(`Path "${raw}" escapes project root.`);
       }
@@ -165,31 +162,29 @@ export function normalizeProjectPath(raw: string): string {
     resolved.push(segment);
   }
 
-  return resolved.join('/');
+  return resolved.join("/");
 }
 
 /** Returns true only for paths eligible for recipe export (never `.excalibur/*`). */
 export function isRecipeExportPath(rawPath: string): boolean {
   const normalized = normalizeProjectPath(rawPath);
-  if (normalized.startsWith('.excalibur/') || normalized === '.excalibur') {
+  if (normalized.startsWith(".excalibur/") || normalized === ".excalibur") {
     return false;
   }
-  return normalized.startsWith(RECIPES_DIR_PREFIX) && normalized.endsWith('.recipe.json');
+  return normalized.startsWith(RECIPES_DIR_PREFIX) && normalized.endsWith(".recipe.json");
 }
 
 export function normalizeRecipePath(rawPath: string): string {
   const normalized = normalizeProjectPath(rawPath);
   if (!isRecipeExportPath(normalized)) {
-    throw new Error(
-      `Invalid recipe path "${rawPath}". Recipes must live under "${RECIPES_DIR_PREFIX}" and end with ".recipe.json".`,
-    );
+    throw new Error(`Invalid recipe path "${rawPath}". Recipes must live under "${RECIPES_DIR_PREFIX}" and end with ".recipe.json".`);
   }
   return normalized;
 }
 
 export function normalizeSnippetPath(rawPath: string): string {
   const normalized = normalizeProjectPath(rawPath);
-  if (!normalized.endsWith('.snippet.ts') || normalized.startsWith('.excalibur/')) {
+  if (!normalized.endsWith(".snippet.ts") || normalized.startsWith(".excalibur/")) {
     throw new Error(`Invalid snippet path "${rawPath}". Snippets must be project-relative ".snippet.ts" files.`);
   }
   return normalized;
@@ -197,10 +192,8 @@ export function normalizeSnippetPath(rawPath: string): string {
 
 export function getProjectAssetKind(rawPath: string): ProjectAssetKind | null {
   const normalized = normalizeProjectPath(rawPath);
-  const extension = normalized.slice(normalized.lastIndexOf('.')).toLowerCase();
-  for (const [kind, extensions] of Object.entries(ASSET_EXTENSIONS) as Array<
-    [ProjectAssetKind, readonly string[]]
-  >) {
+  const extension = normalized.slice(normalized.lastIndexOf(".")).toLowerCase();
+  for (const [kind, extensions] of Object.entries(ASSET_EXTENSIONS) as Array<[ProjectAssetKind, readonly string[]]>) {
     if (extensions.includes(extension)) return kind;
   }
   return null;
@@ -208,7 +201,7 @@ export function getProjectAssetKind(rawPath: string): ProjectAssetKind | null {
 
 export function getProjectAssetMimeType(rawPath: string): string {
   const normalized = normalizeProjectPath(rawPath);
-  const extension = normalized.slice(normalized.lastIndexOf('.')).toLowerCase();
+  const extension = normalized.slice(normalized.lastIndexOf(".")).toLowerCase();
   const mimeType = ASSET_MIME_TYPES[extension];
   if (!mimeType) throw new Error(`Unsupported project asset type for "${normalized}".`);
   return mimeType;
@@ -217,9 +210,7 @@ export function getProjectAssetMimeType(rawPath: string): string {
 export function normalizeAssetPath(rawPath: string): string {
   const normalized = normalizeProjectPath(rawPath);
   if (!normalized.startsWith(ASSETS_DIR_PREFIX) || getProjectAssetKind(normalized) === null) {
-    throw new Error(
-      `Invalid asset path "${rawPath}". Supported images, audio, and fonts must live under "${ASSETS_DIR_PREFIX}".`,
-    );
+    throw new Error(`Invalid asset path "${rawPath}". Supported images, audio, and fonts must live under "${ASSETS_DIR_PREFIX}".`);
   }
   return normalized;
 }
