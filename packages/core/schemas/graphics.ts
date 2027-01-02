@@ -35,6 +35,24 @@ const SpriteRecipeSchema = GraphicsBaseSchema.extend({
   sourceView: PointSchema.merge(SizeSchema).optional(),
   /** Omitted = same size as the source. */
   destSize: SizeSchema.optional(),
+  frameWidth: positive.optional(),
+  frameHeight: positive.optional(),
+  margin: whole.optional(),
+  spacing: whole.optional(),
+  animations: z.record(z.string(), z.union([
+    z.object({
+      frames: z.array(z.number().int().nonnegative()).min(1),
+      durationMs: z.number().finite().positive(),
+      strategy: z.enum(["Loop", "End", "Freeze", "PingPong"]),
+      flipH: z.boolean(),
+      flipV: z.boolean(),
+    }),
+    z.object({
+      frames: z.array(z.number().int().nonnegative()).min(1),
+      frameDurationMs: z.number().finite().positive(),
+      loop: z.boolean(),
+    }),
+  ])).optional(),
 });
 
 const SpriteSheetRecipeSchema = GraphicsBaseSchema.extend({
@@ -74,7 +92,7 @@ const CanvasRecipeSchema = GraphicsBaseSchema.extend({
   snippet: z.string().refine(s => s.trim().length > 0, "A draw snippet is required."),
 });
 
-export const GraphicsRecipeSchema = z
+const GraphicsRecipeUnionSchema = z
   .discriminatedUnion("type", [SpriteRecipeSchema, SpriteSheetRecipeSchema, AnimationRecipeSchema, CanvasRecipeSchema])
   .superRefine((value, ctx) => {
     if (value.extends !== undefined && !value.extends.startsWith("graphics:")) {
@@ -86,11 +104,62 @@ export const GraphicsRecipeSchema = z
     }
   });
 
+  export const GraphicsRecipeSchema = z.preprocess((input) => {
+    if (typeof input !== "object" || input === null || Array.isArray(input)) return input;
+    const legacy = input as Record<string, unknown>;
+    if (typeof legacy["type"] === "string") return input;
+    if (typeof legacy["assetPath"] !== "string") return input;
+    if (typeof legacy["frameWidth"] !== "number" || typeof legacy["frameHeight"] !== "number") return input;
+
+    const animations = legacy["animations"];
+    const migratedAnimations =
+      animations && typeof animations === "object"
+        ? Object.fromEntries(
+            Object.entries(animations).flatMap(([animationId, animation]) => {
+              if (!animation || typeof animation !== "object") return [];
+              const legacyAnimation = animation as Record<string, unknown>;
+              if (!Array.isArray(legacyAnimation["frames"]) || typeof legacyAnimation["frameDurationMs"] !== "number") return [];
+              return [[animationId, {
+                frames: legacyAnimation["frames"],
+                durationMs: legacyAnimation["frameDurationMs"],
+                strategy: legacyAnimation["loop"] === false ? "Freeze" : "Loop",
+                flipH: false,
+                flipV: false,
+              }]];
+            }),
+          )
+        : undefined;
+
+    return {
+      ...legacy,
+      type: "sprite",
+      sourceView: {
+        x: 0,
+        y: 0,
+        width: legacy["frameWidth"],
+        height: legacy["frameHeight"],
+      },
+      frameWidth: legacy["frameWidth"],
+      frameHeight: legacy["frameHeight"],
+      margin: typeof legacy["margin"] === "number" ? legacy["margin"] : 0,
+      spacing: typeof legacy["spacing"] === "number" ? legacy["spacing"] : 0,
+      animations: migratedAnimations,
+    };
+  }, GraphicsRecipeUnionSchema);
+
 export type GraphicsRecipe = z.infer<typeof GraphicsRecipeSchema>;
 export type SpriteRecipe = z.infer<typeof SpriteRecipeSchema>;
 export type SpriteSheetRecipe = z.infer<typeof SpriteSheetRecipeSchema>;
 export type AnimationRecipe = z.infer<typeof AnimationRecipeSchema>;
 export type CanvasRecipe = z.infer<typeof CanvasRecipeSchema>;
+
+export interface GraphicsAnimation {
+  frames: number[];
+  durationMs: number;
+  strategy: "Loop" | "End" | "Freeze" | "PingPong";
+  flipH: boolean;
+  flipV: boolean;
+}
 
 export interface Size {
   width: number;
@@ -99,7 +168,7 @@ export interface Size {
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** What the editor works on; the store supplies id and kind. */
-export type GraphicsDraft = DistributiveOmit<GraphicsRecipe, "id" | "kind">;
+export type GraphicsDraft = DistributiveOmit<GraphicsRecipe, "id" | "kind" | "schemaVersion">;
 
 export function emptyDraft(type: GraphicsType, assetPath = "", sheetId = ""): GraphicsDraft {
   switch (type) {

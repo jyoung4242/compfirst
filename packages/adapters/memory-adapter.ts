@@ -1,6 +1,14 @@
-import { validateRecipe, verifySnippet, type Recipe, type SnippetRef } from '@compfirst/core';
+import {
+  EngineConfigManifestSchema,
+  validateRecipe,
+  verifySnippet,
+  type EngineConfigManifest,
+  type Recipe,
+  type SnippetRef,
+} from '@compfirst/core';
 import {
   EditorShellLayoutSchema,
+  ENGINE_CONFIG_FILE_PATH,
   LAYOUT_FILE_PATH,
   TYPES_DIR_PREFIX,
   isRecipeExportPath,
@@ -18,6 +26,7 @@ import {
 
 export interface MemoryAdapterSeed {
   layout?: EditorShellLayout;
+  engineConfig?: EngineConfigManifest;
   recipes?: Record<string, unknown>;
   assets?: Record<string, Uint8Array>;
   snippets?: Record<string, string>;
@@ -40,6 +49,10 @@ export class MemoryFileSystemAdapter implements FileSystemAdapter {
     if (seed?.layout !== undefined) {
       const validated = EditorShellLayoutSchema.parse(seed.layout);
       this.files.set(LAYOUT_FILE_PATH, JSON.stringify(validated, null, 2));
+    }
+    if (seed?.engineConfig !== undefined) {
+      const validated = EngineConfigManifestSchema.parse(seed.engineConfig);
+      this.files.set(ENGINE_CONFIG_FILE_PATH, JSON.stringify(validated, null, 2));
     }
     if (seed?.recipes) {
       for (const [rawPath, recipe] of Object.entries(seed.recipes)) {
@@ -75,6 +88,17 @@ export class MemoryFileSystemAdapter implements FileSystemAdapter {
   async writeLayout(layout: EditorShellLayout): Promise<void> {
     const validated = EditorShellLayoutSchema.parse(layout);
     this.files.set(LAYOUT_FILE_PATH, JSON.stringify(validated, null, 2));
+  }
+
+  async readEngineConfig(): Promise<EngineConfigManifest | null> {
+    const raw = this.files.get(ENGINE_CONFIG_FILE_PATH);
+    if (raw === undefined) return null;
+    return EngineConfigManifestSchema.parse(JSON.parse(raw));
+  }
+
+  async writeEngineConfig(config: EngineConfigManifest): Promise<void> {
+    const validated = EngineConfigManifestSchema.parse(config);
+    this.files.set(ENGINE_CONFIG_FILE_PATH, JSON.stringify(validated, null, 2));
   }
 
   async listRecipes(): Promise<string[]> {

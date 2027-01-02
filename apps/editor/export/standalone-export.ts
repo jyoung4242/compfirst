@@ -1,8 +1,16 @@
 import { strToU8, zipSync } from "fflate";
-import { buildScenePlan, type Recipe } from "@compfirst/core";
 import { normalizeAssetPath, normalizeRecipePath, normalizeSnippetPath } from "@compfirst/adapters";
+import { buildScenePlan, generateEngineCode, type Recipe } from "@compfirst/core";
 import type { EditorStore } from "../store/store.js";
 import runtimeTemplate from "./runtime-template.js?raw";
+
+type TypeScriptModule = typeof import("typescript");
+
+interface CompiledSnippets {
+  pathMap: Map<string, string>;
+  imports: string[];
+  mapEntries: string[];
+}
 
 const EXPORT_README = `CompFirst standalone scene export
 
@@ -34,9 +42,13 @@ const EXPORT_HTML = `<!doctype html>
 </html>
 `;
 
-function toArchiveBytes(value: string | Uint8Array): Uint8Array {
-  return typeof value === "string" ? strToU8(value) : new Uint8Array(value);
-}
+const ESM_TRANSPILE_OPTIONS = {
+  compilerOptions: {
+    module: 99, // ModuleKind.ESNext
+    target: 9, // ScriptTarget.ES2022
+  },
+  reportDiagnostics: true,
+} as const;
 
 function safeRecipePath(store: EditorStore, recipe: Recipe): string {
   const currentPath = store.project.recipePaths[recipe.id];
@@ -58,129 +70,192 @@ function rewriteSnippetImports(source: string, snippetPath: string): string {
   return output;
 }
 
-export async function buildStandaloneZip(
-  store: EditorStore,
-  sceneId: string,
-  runtimeBundle: Uint8Array,
-  runtimeLicense: Uint8Array,
-): Promise<Uint8Array> {
-  const scene = store.project.registry.getScene(sceneId);
-  if (!scene) throw new Error(`Cannot export: scene "${sceneId}" is not loaded.`);
-
-  const errors = store.project.registry.validateAll().filter(item => item.severity === "error");
-  if (errors.length > 0) {
-    throw new Error(`Cannot export while the project has errors: ${errors[0]!.message}`);
+function transpileEsm(ts: TypeScriptModule, source: string, fileName: string, errorPrefix: string): string {
+  const transpiled = ts.transpileModule(source, {
+    ...ESM_TRANSPILE_OPTIONS,
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2022,
+    },
+    fileName,
+  });
+  const diagnostic = transpiled.diagnostics?.find(item => item.category === ts.DiagnosticCategory.Error);
+  if (diagnostic) {
+    throw new Error(`${errorPrefix}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
   }
+  return transpiled.outputText;
+}
 
-  // `sceneId` is the boot scene; every other scene is planned alongside it.
-  const plan = buildScenePlan(store.project.registry, sceneId, "runtime-export");
-  const scenePlans: Record<string, typeof plan> = { [sceneId]: plan };
+function buildScenePlans(store: EditorStore, bootSceneId: string) {
+  const bootPlan = buildScenePlan(store.project.registry, bootSceneId, "runtime-export");
+  const scenes: Record<string, typeof bootPlan> = { [bootSceneId]: bootPlan };
   for (const { id } of store.project.registry.list("scene")) {
-    if (id !== sceneId) scenePlans[id] = buildScenePlan(store.project.registry, id, "runtime-export");
+    if (id !== bootSceneId) {
+      scenes[id] = buildScenePlan(store.project.registry, id, "runtime-export");
+    }
   }
-  const plans = Object.values(scenePlans);
-  const files: Record<string, Uint8Array> = {
-    "index.html": strToU8(EXPORT_HTML),
-    "scene-plan.json": strToU8(`${JSON.stringify(plan, null, 2)}\n`),
-    "scene-plans.json": strToU8(`${JSON.stringify({ defaultSceneId: sceneId, scenes: scenePlans }, null, 2)}\n`),
-    "README.txt": strToU8(EXPORT_README),
-    "runtime/excalibur.min.js": new Uint8Array(runtimeBundle),
-    "runtime/LICENSE.md": new Uint8Array(runtimeLicense),
-  };
+  return { bootPlan, scenes, plans: Object.values(scenes) };
+}
 
-  for (const recipe of store.project.registry.list()) {
-    const path = safeRecipePath(store, recipe);
-    files[path] = strToU8(`${JSON.stringify(recipe, null, 2)}\n`);
-  }
-
-  const requiredAssetPaths = new Set(store.project.assetPaths.map(path => normalizeAssetPath(path)));
+async function collectAssets(store: EditorStore, plans: ReturnType<typeof buildScenePlans>["plans"]) {
+  const requiredPaths = new Set(store.project.assetPaths.map(path => normalizeAssetPath(path)));
   for (const scenePlan of plans) {
     for (const graphics of Object.values(scenePlan.graphics ?? {})) {
-      requiredAssetPaths.add(normalizeAssetPath(graphics.assetPath));
+      requiredPaths.add(normalizeAssetPath(graphics.assetPath));
     }
     for (const reference of [
       ...scenePlan.entities.map(entity => entity.graphicsRef),
       ...scenePlan.tilemaps.map(tilemap => tilemap.graphicsRef),
     ]) {
       if (reference && !reference.startsWith("graphics:")) {
-        requiredAssetPaths.add(normalizeAssetPath(reference));
+        requiredPaths.add(normalizeAssetPath(reference));
       }
     }
   }
-  for (const path of [...requiredAssetPaths].sort((a, b) => a.localeCompare(b))) {
-    files[path] = await store.readAsset(path);
+
+  const entries: Array<[string, Uint8Array]> = [];
+  for (const path of [...requiredPaths].sort((a, b) => a.localeCompare(b))) {
+    entries.push([path, await store.readAsset(path)]);
+  }
+  return entries;
+}
+
+async function readSnippetSource(store: EditorStore, rawPath: string): Promise<string> {
+  const path = normalizeSnippetPath(rawPath);
+  const content = store.getSnippetContent(path) ?? (store.adapter ? await store.adapter.readSnippet(path) : null);
+  if (content === null) throw new Error(`Cannot export: linked snippet "${path}" is missing.`);
+  return content;
+}
+
+type ScenePlanEntity = ReturnType<typeof buildScenePlan>["entities"][number];
+
+type SnippetMap = Map<string, string>;
+
+async function collectSnippets(store: EditorStore, entities: readonly ScenePlanEntity[]): Promise<SnippetMap> {
+  const snippets: SnippetMap = new Map();
+  const addSnippet = async (rawPath: string) => {
+    const path = normalizeSnippetPath(rawPath);
+    if (!snippets.has(path)) {
+      snippets.set(path, await readSnippetSource(store, path));
+    }
+  };
+
+  for (const linked of store.getLinkedSnippets()) {
+    await addSnippet(linked.path);
+  }
+  for (const entity of entities) {
+    if (entity.snippetPath) await addSnippet(entity.snippetPath);
+    for (const componentSnippet of Object.values(entity.componentSnippets ?? {})) {
+      await addSnippet(componentSnippet.path);
+    }
+  }
+  return snippets;
+}
+
+function compileSnippets(ts: TypeScriptModule, snippets: Map<string, string>, files: Record<string, Uint8Array>): CompiledSnippets {
+  const pathMap = new Map<string, string>();
+  const imports: string[] = [];
+  const mapEntries: string[] = [];
+  let index = 0;
+
+  for (const [path, source] of snippets) {
+    const rawJs = transpileEsm(ts, source, path, `Cannot export snippet "${path}"`);
+    const rewrittenJs = rewriteSnippetImports(rawJs, path);
+    const outputPath = `snippets_compiled/${index}.js`;
+    const moduleName = `snippet${index}`;
+
+    files[path] = strToU8(source);
+    files[outputPath] = strToU8(rewrittenJs);
+    pathMap.set(path, outputPath);
+    imports.push(`import * as ${moduleName} from ${JSON.stringify(`./${outputPath}`)};`);
+    mapEntries.push(`${JSON.stringify(path)}: ${moduleName}`);
+    index += 1;
+  }
+
+  return { pathMap, imports, mapEntries };
+}
+
+async function fetchRuntimeFile(path: string, label: string): Promise<Uint8Array> {
+  const response = await fetch(path);
+  if (!response.ok) {
+    throw new Error(`Could not load ${label} (${response.status}).`);
+  }
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+export async function buildStandaloneZip(
+  store: EditorStore,
+  sceneId: string,
+  runtimeBundle: Uint8Array,
+  runtimeLicense: Uint8Array,
+): Promise<Uint8Array> {
+  if (!store.project.registry.getScene(sceneId)) {
+    throw new Error(`Cannot export: scene "${sceneId}" is not loaded.`);
+  }
+
+  const fatalError = store.project.registry.validateAll().find(item => item.severity === "error");
+  if (fatalError) {
+    throw new Error(`Cannot export while the project has errors: ${fatalError.message}`);
+  }
+
+  const { bootPlan, scenes, plans } = buildScenePlans(store, sceneId);
+  const engineConfig = store.project.engineConfig;
+  const typescript = await import("typescript");
+
+  const generatedEngineTs = generateEngineCode(engineConfig, {
+    sceneExpression: "scenes",
+    runtimeSpecifier: "./runtime/excalibur.min.js",
+  });
+  const compiledEngineJs = transpileEsm(typescript, generatedEngineTs, "engine.ts", "Cannot export engine config");
+
+  const files: Record<string, Uint8Array> = {
+    "index.html": strToU8(EXPORT_HTML),
+    "scene-plan.json": strToU8(`${JSON.stringify(bootPlan, null, 2)}\n`),
+    "scene-plans.json": strToU8(`${JSON.stringify({ defaultSceneId: sceneId, scenes }, null, 2)}\n`),
+    "README.txt": strToU8(EXPORT_README),
+    "runtime/excalibur.min.js": new Uint8Array(runtimeBundle),
+    "runtime/LICENSE.md": new Uint8Array(runtimeLicense),
+    "engine-config.json": strToU8(`${JSON.stringify(engineConfig, null, 2)}\n`),
+    "engine.ts": strToU8(generatedEngineTs),
+    "engine.js": strToU8(compiledEngineJs),
+  };
+
+  for (const recipe of store.project.registry.list()) {
+    files[safeRecipePath(store, recipe)] = strToU8(`${JSON.stringify(recipe, null, 2)}\n`);
+  }
+
+  for (const [path, bytes] of await collectAssets(store, plans)) {
+    files[path] = bytes;
   }
 
   const entities = plans.flatMap(scenePlan => scenePlan.entities);
-  const linkedSnippets = new Map<string, string>();
-  for (const entity of entities) {
-    if (!entity.snippetPath) continue;
-    const path = normalizeSnippetPath(entity.snippetPath);
-    if (linkedSnippets.has(path)) continue;
-    const cached = store.getSnippetContent(path);
-    const content = cached ?? (store.adapter ? await store.adapter.readSnippet(path) : null);
-    if (content === null) throw new Error(`Cannot export: linked snippet "${path}" is missing.`);
-    linkedSnippets.set(path, content);
-  }
-
-  const typescript = await import("typescript");
-  const snippetPathMap = new Map<string, string>();
-  const snippetImports: string[] = [];
-  const snippetMapEntries: string[] = [];
-  let snippetIndex = 0;
-  for (const [path, source] of linkedSnippets) {
-    const transpiled = typescript.transpileModule(source, {
-      compilerOptions: {
-        module: typescript.ModuleKind.ESNext,
-        target: typescript.ScriptTarget.ES2022,
-      },
-      reportDiagnostics: true,
-      fileName: path,
-    });
-    const diagnostic = transpiled.diagnostics?.find(item => item.category === typescript.DiagnosticCategory.Error);
-    if (diagnostic) {
-      throw new Error(`Cannot export snippet "${path}": ${typescript.flattenDiagnosticMessageText(diagnostic.messageText, "\n")}`);
-    }
-
-    const outputPath = `snippets_compiled/${snippetIndex}.js`;
-    const moduleName = `snippet${snippetIndex}`;
-    const output = rewriteSnippetImports(transpiled.outputText, path);
-    files[path] = strToU8(source);
-    files[outputPath] = strToU8(output);
-    snippetPathMap.set(path, outputPath);
-    snippetImports.push(`import * as ${moduleName} from ${JSON.stringify(`./${outputPath}`)};`);
-    snippetMapEntries.push(`${JSON.stringify(path)}: ${moduleName}`);
-    snippetIndex += 1;
-  }
+  const snippets = await collectSnippets(store, entities);
+  const compiledSnippets = compileSnippets(typescript, snippets, files);
 
   for (const entity of entities) {
-    if (entity.snippetPath && !snippetPathMap.has(normalizeSnippetPath(entity.snippetPath))) {
+    if (entity.snippetPath && !compiledSnippets.pathMap.has(normalizeSnippetPath(entity.snippetPath))) {
       throw new Error(`Cannot export: snippet "${entity.snippetPath}" was not compiled.`);
     }
   }
 
   files["game.js"] = strToU8(
     runtimeTemplate
-      .replace("/* COMPFIRST_SNIPPET_IMPORTS */", snippetImports.join("\n"))
-      .replace("/* COMPFIRST_SNIPPET_MAP */", snippetMapEntries.join(",\n")),
+      .replace("/* COMPFIRST_SNIPPET_IMPORTS */", compiledSnippets.imports.join("\n"))
+      .replace("/* COMPFIRST_SNIPPET_MAP */", compiledSnippets.mapEntries.join(",\n")),
   );
+
   return zipSync(files, { level: 6 });
 }
 
 export async function downloadStandaloneZip(store: EditorStore, sceneId: string): Promise<string> {
-  const response = await fetch("/runtime/excalibur.min.js");
-  if (!response.ok) {
-    throw new Error(`Could not load the Excalibur runtime bundle (${response.status}).`);
-  }
-  const runtimeBundle = new Uint8Array(await response.arrayBuffer());
-  const licenseResponse = await fetch("/runtime/LICENSE.md");
-  if (!licenseResponse.ok) {
-    throw new Error(`Could not load the Excalibur runtime license (${licenseResponse.status}).`);
-  }
-  const runtimeLicense = new Uint8Array(await licenseResponse.arrayBuffer());
+  const [runtimeBundle, runtimeLicense] = await Promise.all([
+    fetchRuntimeFile("/runtime/excalibur.min.js", "the Excalibur runtime bundle"),
+    fetchRuntimeFile("/runtime/LICENSE.md", "the Excalibur runtime license"),
+  ]);
   const archive = await buildStandaloneZip(store, sceneId, runtimeBundle, runtimeLicense);
   const buffer = new Uint8Array(archive.byteLength);
   buffer.set(archive);
+
   const url = URL.createObjectURL(new Blob([buffer.buffer], { type: "application/zip" }));
   const anchor = document.createElement("a");
   const sceneName = sceneId.replace(/^scene:/, "");

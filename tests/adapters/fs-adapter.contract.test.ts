@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_EDITOR_SHELL_LAYOUT,
+  ENGINE_CONFIG_FILE_PATH,
   ElectronFileSystemAdapter,
   LAYOUT_FILE_PATH,
   MemoryFileSystemAdapter,
@@ -26,6 +27,14 @@ function createMockElectronBridge(): {
         }
         case 'project:writeLayout': {
           files.set(LAYOUT_FILE_PATH, JSON.stringify(args[0]));
+          return undefined;
+        }
+        case 'project:readEngineConfig': {
+          const raw = files.get(ENGINE_CONFIG_FILE_PATH);
+          return raw ? JSON.parse(raw) : null;
+        }
+        case 'project:writeEngineConfig': {
+          files.set(ENGINE_CONFIG_FILE_PATH, JSON.stringify(args[0]));
           return undefined;
         }
         case 'recipes:list': {
@@ -108,6 +117,20 @@ function runContractSuite(
       await adapter.writeLayout(DEFAULT_EDITOR_SHELL_LAYOUT);
       const readBack = await adapter.readLayout();
       expect(readBack).toEqual(DEFAULT_EDITOR_SHELL_LAYOUT);
+    });
+
+    it('round-trips engine options, including raw overrides', async () => {
+      const adapter = factory('');
+      expect(await adapter.readEngineConfig()).toBeNull();
+
+      const config = {
+        version: 1 as const,
+        width: 1280,
+        pointerScope: 'Canvas' as const,
+        rawOverrides: { lighting: '{ ambientLight: ex.Color.White }' },
+      };
+      await adapter.writeEngineConfig(config);
+      expect(await adapter.readEngineConfig()).toEqual(config);
     });
 
     it('writes, lists, and reads recipes while excluding .excalibur/layout.json', async () => {

@@ -1,7 +1,13 @@
 import { z } from "zod";
-import type { DriftReport, Recipe, SnippetRef } from "@compfirst/core";
+import {
+  EngineConfigManifestSchema,
+  type DriftReport,
+  type EngineConfigManifest,
+  type Recipe,
+  type SnippetRef,
+} from "@compfirst/core";
 
-export const EDITOR_TAB_IDS = ["level", "entity", "tilemap", "graphics", "assets", "script", "components", "inputMap"] as const;
+export const EDITOR_TAB_IDS = ["level", "entity", "tilemap", "graphics", "assets", "script", "components", "inputMap", "engine"] as const;
 
 export type EditorTabId = (typeof EDITOR_TAB_IDS)[number];
 
@@ -29,6 +35,7 @@ export const EditorShellLayoutSchema = z.object({
       assets: z.boolean(),
       script: z.boolean(),
       inputMap: z.boolean(),
+      engine: z.boolean().default(true),
     }),
     order: z.array(EditorTabIdSchema),
     activeTab: EditorTabIdSchema,
@@ -54,6 +61,7 @@ export const DEFAULT_EDITOR_SHELL_LAYOUT: EditorShellLayout = {
       assets: true,
       script: true,
       inputMap: true,
+      engine: true,
     },
     order: [...EDITOR_TAB_IDS],
     activeTab: "level",
@@ -116,6 +124,8 @@ const ASSET_MIME_TYPES: Record<string, string> = {
 export interface FileSystemAdapter {
   readLayout(): Promise<EditorShellLayout | null>;
   writeLayout(layout: EditorShellLayout): Promise<void>;
+  readEngineConfig(): Promise<EngineConfigManifest | null>;
+  writeEngineConfig(config: EngineConfigManifest): Promise<void>;
 
   listRecipes(): Promise<string[]>;
   readRecipe(path: string): Promise<Recipe>;
@@ -137,6 +147,7 @@ export interface FileSystemAdapter {
 }
 
 export const LAYOUT_FILE_PATH = ".excalibur/layout.json";
+export const ENGINE_CONFIG_FILE_PATH = ".excalibur/engine.json";
 export const TYPES_DIR_PREFIX = ".excalibur/types/";
 export const RECIPES_DIR_PREFIX = "recipes/";
 export const ASSETS_DIR_PREFIX = "assets/";

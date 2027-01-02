@@ -1,6 +1,6 @@
 import { LitElement, css, html, nothing } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
-import type { ColliderConfig, ProvenanceLayer, SnippetRef } from '@compfirst/core';
+import type { ColliderConfig, ComponentDef, ComponentProperty, ProvenanceLayer, SnippetRef } from '@compfirst/core';
 import { getProjectAssetKind } from '@compfirst/adapters';
 import type { EditorStore } from '../store/store.js';
 import { jumpToSnippetCommand } from '../store/commands.js';
@@ -48,6 +48,29 @@ export class EntityInspector extends LitElement {
     .pair {
       display: grid;
       grid-template-columns: 1fr 1fr;
+      gap: 4px;
+    }
+
+    .component-field {
+      display: grid;
+      grid-template-columns: 74px 1fr;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .component-field label {
+      font-size: 11px;
+      color: var(--text-muted, #9aa4b8);
+    }
+
+    .component-field input[type="checkbox"] {
+      width: 14px;
+      justify-self: start;
+    }
+
+    .component-value-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 4px;
     }
 
@@ -214,6 +237,172 @@ export class EntityInspector extends LitElement {
     `;
   }
 
+  private updateComponentProperty(entityId: string, instanceName: string, propertyName: string, value: unknown): void {
+    this.store.applyEntityOverride(entityId, `components.${instanceName}.props.${propertyName}`, value);
+  }
+
+  private renderComponentProperty(
+    entityId: string,
+    instanceName: string,
+    name: string,
+    property: ComponentProperty,
+    rawValue: unknown,
+  ) {
+    const value = rawValue === undefined ? property.default : rawValue;
+    const update = (next: unknown) => this.updateComponentProperty(entityId, instanceName, name, next);
+    const fieldId = `component-${instanceName}-${name}`;
+
+    switch (property.type) {
+      case 'string':
+        return html`
+          <div class="component-field">
+            <label for=${fieldId}>${name}</label>
+            <input
+              id=${fieldId}
+              data-component-field=${`${instanceName}.${name}`}
+              type="text"
+              .value=${typeof value === 'string' ? value : ''}
+              @change=${(event: Event) => update((event.currentTarget as HTMLInputElement).value)}
+            />
+          </div>
+        `;
+      case 'number':
+        return html`
+          <div class="component-field">
+            <label for=${fieldId}>${name}</label>
+            <input
+              id=${fieldId}
+              data-component-field=${`${instanceName}.${name}`}
+              type="number"
+              .value=${typeof value === 'number' ? String(value) : ''}
+              @change=${(event: Event) => {
+                const next = Number((event.currentTarget as HTMLInputElement).value);
+                if (Number.isFinite(next)) update(next);
+              }}
+            />
+          </div>
+        `;
+      case 'boolean':
+        return html`
+          <div class="component-field">
+            <label for=${fieldId}>${name}</label>
+            <input
+              id=${fieldId}
+              data-component-field=${`${instanceName}.${name}`}
+              type="checkbox"
+              .checked=${typeof value === 'boolean' ? value : false}
+              @change=${(event: Event) => update((event.currentTarget as HTMLInputElement).checked)}
+            />
+          </div>
+        `;
+      case 'Vector2': {
+        const vector = this.readNumberPair(value, ['x', 'y']);
+        return html`
+          <div class="component-field">
+            <label>${name}</label>
+            <div class="component-value-grid">
+              ${(['x', 'y'] as const).map(axis => html`
+                <input
+                  aria-label="${name} ${axis}"
+                  data-component-field=${`${instanceName}.${name}.${axis}`}
+                  type="number"
+                  .value=${String(vector[axis])}
+                  @change=${(event: Event) => {
+                    const next = Number((event.currentTarget as HTMLInputElement).value);
+                    if (Number.isFinite(next)) update({ ...vector, [axis]: next });
+                  }}
+                />
+              `)}
+            </div>
+          </div>
+        `;
+      }
+      case 'Rect': {
+        const rect = this.readNumberPair(value, ['x', 'y', 'width', 'height']);
+        return html`
+          <div class="component-field">
+            <label>${name}</label>
+            <div class="component-value-grid">
+              ${(['x', 'y', 'width', 'height'] as const).map(field => html`
+                <input
+                  aria-label="${name} ${field}"
+                  data-component-field=${`${instanceName}.${name}.${field}`}
+                  type="number"
+                  .value=${String(rect[field])}
+                  @change=${(event: Event) => {
+                    const next = Number((event.currentTarget as HTMLInputElement).value);
+                    if (Number.isFinite(next)) update({ ...rect, [field]: next });
+                  }}
+                />
+              `)}
+            </div>
+          </div>
+        `;
+      }
+      case 'Color': {
+        const color = this.readColor(value);
+        return html`
+          <div class="component-field">
+            <label for=${fieldId}>${name}</label>
+            <div class="pair">
+              <input
+                id=${fieldId}
+                data-component-field=${`${instanceName}.${name}`}
+                type="color"
+                .value=${this.colorToHex(color)}
+                @input=${(event: Event) => {
+                  const hex = (event.currentTarget as HTMLInputElement).value;
+                  update({
+                    ...color,
+                    r: parseInt(hex.slice(1, 3), 16),
+                    g: parseInt(hex.slice(3, 5), 16),
+                    b: parseInt(hex.slice(5, 7), 16),
+                  });
+                }}
+              />
+              <input
+                aria-label="${name} alpha"
+                data-component-field=${`${instanceName}.${name}.a`}
+                type="number"
+                min="0"
+                max="1"
+                step="0.01"
+                .value=${String(color.a)}
+                @change=${(event: Event) => {
+                  const alpha = Number((event.currentTarget as HTMLInputElement).value);
+                  if (Number.isFinite(alpha)) update({ ...color, a: Math.max(0, Math.min(1, alpha)) });
+                }}
+              />
+            </div>
+          </div>
+        `;
+      }
+    }
+  }
+
+  private readNumberPair(value: unknown, fields: readonly string[]): Record<string, number> {
+    const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+    return Object.fromEntries(fields.map(field => [
+      field,
+      typeof record[field] === 'number' && Number.isFinite(record[field]) ? record[field] : 0,
+    ]));
+  }
+
+  private readColor(value: unknown): { r: number; g: number; b: number; a: number } {
+    const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+    return {
+      r: typeof record.r === 'number' ? record.r : 255,
+      g: typeof record.g === 'number' ? record.g : 255,
+      b: typeof record.b === 'number' ? record.b : 255,
+      a: typeof record.a === 'number' ? record.a : 1,
+    };
+  }
+
+  private colorToHex(color: { r: number; g: number; b: number }): string {
+    const hex = (value: number) => Math.round(Math.max(0, Math.min(255, value))).toString(16).padStart(2, '0');
+    return `#${hex(color.r)}${hex(color.g)}${hex(color.b)}`;
+  }
+
   private async createEntitySnippet(entityId: string): Promise<void> {
     this.creatingSnippet = true;
     this.snippetCreationError = null;
@@ -247,6 +436,11 @@ export class EntityInspector extends LitElement {
     const collider = resolved.data['collider'] as ColliderConfig | undefined;
     const graphicsRef = (resolved.data['graphicsRef'] as string | undefined) ?? '';
     const snippetRef = resolved.data['snippetRef'] as SnippetRef | undefined;
+    const rawComponents = resolved.data['components'];
+    const componentInstances: Record<string, ComponentDef> =
+      typeof rawComponents === 'object' && rawComponents !== null && !Array.isArray(rawComponents)
+        ? rawComponents as Record<string, ComponentDef>
+        : {};
     const hasOwnSnippet = raw.snippetRef !== undefined;
     const driftReport = this.store.project.snippetReports[entityId];
     const graphics = this.store.project.registry.list('graphics');
@@ -398,6 +592,19 @@ export class EntityInspector extends LitElement {
               `
             : nothing}
       </div>
+
+      ${Object.entries(componentInstances).map(([instanceName, instance]) => {
+        const recipe = this.store.getComponentRaw(instance.type);
+        if (!recipe) return nothing;
+        return html`
+          <div class="section" data-component-inspector=${instanceName}>
+            <div class="section-title">${recipe.name ?? instanceName}</div>
+            ${Object.entries(recipe.properties).map(([name, property]) =>
+              this.renderComponentProperty(entityId, instanceName, name, property, instance.props[name]),
+            )}
+          </div>
+        `;
+      })}
 
       <div class="section">
         <div class="section-title">Graphics Binding</div>

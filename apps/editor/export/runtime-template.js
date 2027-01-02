@@ -1,21 +1,22 @@
 import * as ex from "./runtime/excalibur.min.js";
+import { createEngine } from "./engine.js";
 /* COMPFIRST_SNIPPET_IMPORTS */
 
 const snippetModules = {
   /* COMPFIRST_SNIPPET_MAP */
 };
 
-async function boot() {
-  const response = await fetch("./scene-plans.json");
-  if (!response.ok) throw new Error(`Could not load scene plans: ${response.status}`);
-  const { defaultSceneId, scenes } = await response.json();
-  const plans = Object.values(scenes);
-  const allGraphics = Object.assign({}, ...plans.map(plan => plan.graphics ?? {}));
-  const allEntities = plans.flatMap(plan => plan.entities);
-  const allTilemaps = plans.flatMap(plan => plan.tilemaps);
+async function fetchJson(url, label) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Could not load ${label}: ${response.status}`);
+  return response.json();
+}
 
+function collectSourcePaths(plans, allGraphics, allEntities, allTilemaps) {
   const sourcePaths = new Set();
-  for (const graphics of Object.values(allGraphics)) sourcePaths.add(graphics.assetPath);
+  for (const graphics of Object.values(allGraphics)) {
+    if (graphics.assetPath) sourcePaths.add(graphics.assetPath);
+  }
   for (const entity of allEntities) {
     if (entity.graphicsRef && !entity.graphicsRef.startsWith("graphics:")) {
       sourcePaths.add(entity.graphicsRef);
@@ -26,14 +27,25 @@ async function boot() {
       sourcePaths.add(tilemap.graphicsRef);
     }
   }
+  for (const plan of plans) {
+    for (const graphics of Object.values(plan.graphics ?? {})) {
+      if (graphics.assetPath) sourcePaths.add(graphics.assetPath);
+    }
+  }
+  return sourcePaths;
+}
 
+async function loadImageSources(sourcePaths) {
   const imageSources = new Map();
   for (const path of sourcePaths) {
     const source = new ex.ImageSource(`./${path}`);
     await source.load();
     imageSources.set(path, source);
   }
+  return imageSources;
+}
 
+function buildSpriteSheets(allGraphics, imageSources) {
   const spriteSheets = new Map();
   for (const [id, graphics] of Object.entries(allGraphics)) {
     const image = imageSources.get(graphics.assetPath);
@@ -64,20 +76,17 @@ async function boot() {
       count: columns * rows,
     });
   }
+  return spriteSheets;
+}
 
+function computeFallbackBounds(allTilemaps) {
   const width = Math.max(800, ...allTilemaps.map(tilemap => tilemap.offset.x + tilemap.metrics.columns * tilemap.metrics.tileWidth));
   const height = Math.max(600, ...allTilemaps.map(tilemap => tilemap.offset.y + tilemap.metrics.rows * tilemap.metrics.tileHeight));
-  const engine = new ex.Engine({
-    canvasElementId: "game",
-    width,
-    height,
-    antialiasing: false,
-    backgroundColor: ex.Color.Black,
-    suppressPlayButton: true,
-    suppressConsoleBootMessage: true,
-  });
+  return { width, height };
+}
 
-  const getGraphic = (reference, frameIndex = 0, playAnimation = false) => {
+function createGraphicResolver(allGraphics, imageSources, spriteSheets) {
+  return (reference, frameIndex = 0, playAnimation = false) => {
     const graphics = allGraphics[reference];
     if (!graphics) return imageSources.get(reference)?.toSprite() ?? null;
     const sheet = spriteSheets.get(reference);
@@ -87,98 +96,151 @@ async function boot() {
       return ex.Animation.fromSpriteSheet(
         sheet.sheet,
         animation.frames,
-        animation.frameDurationMs,
-        animation.loop ? ex.AnimationStrategy.Loop : ex.AnimationStrategy.Freeze,
+        animation.durationMs ?? animation.frameDurationMs,
+        (animation.strategy ? animation.strategy === "Loop" : animation.loop)
+          ? ex.AnimationStrategy.Loop
+          : ex.AnimationStrategy.Freeze,
       );
     }
     const index = ((frameIndex % sheet.count) + sheet.count) % sheet.count;
     return sheet.sheet.getSprite(index % sheet.columns, Math.floor(index / sheet.columns));
   };
+}
 
-  const buildScene = plan => {
-    const scene = new ex.Scene();
-    scene.backgroundColor = plan.backgroundColor ? ex.Color.fromHex(plan.backgroundColor) : ex.Color.Black;
-    if (plan.camera?.initial) {
-      scene.camera.pos = ex.vec(plan.camera.initial.pos.x, plan.camera.initial.pos.y);
-      scene.camera.zoom = plan.camera.initial.zoom;
-      scene.camera.rotation = plan.camera.initial.rotation;
-    } else {
-      scene.camera.pos = ex.vec(width / 2, height / 2);
-    }
+function buildScene(plan, fallbackBounds, getGraphic, engineRef) {
+  const scene = new ex.Scene();
+  scene.backgroundColor = plan.backgroundColor ? ex.Color.fromHex(plan.backgroundColor) : ex.Color.Black;
+  if (plan.camera?.initial) {
+    scene.camera.pos = ex.vec(plan.camera.initial.pos.x, plan.camera.initial.pos.y);
+    scene.camera.zoom = plan.camera.initial.zoom;
+    scene.camera.rotation = plan.camera.initial.rotation;
+  } else {
+    scene.camera.pos = ex.vec(fallbackBounds.width / 2, fallbackBounds.height / 2);
+  }
 
-    for (const tilemap of plan.tilemaps) {
-      for (const layer of tilemap.layers) {
-        const cells = layer.cells ?? [];
-        for (let index = 0; index < cells.length; index += 1) {
-          const frame = cells[index];
-          if (frame === undefined || frame < 0) continue;
-          const column = index % tilemap.metrics.columns;
-          const row = Math.floor(index / tilemap.metrics.columns);
-          const actor = new ex.Actor({
-            pos: ex.vec(
-              tilemap.offset.x + column * tilemap.metrics.tileWidth + tilemap.metrics.tileWidth / 2,
-              tilemap.offset.y + row * tilemap.metrics.tileHeight + tilemap.metrics.tileHeight / 2,
-            ),
-            width: tilemap.metrics.tileWidth,
-            height: tilemap.metrics.tileHeight,
-          });
-          actor.z = tilemap.zIndex + layer.zIndex;
-          const graphic = getGraphic(tilemap.graphicsRef, frame);
-          if (graphic) actor.graphics.use(graphic);
-          else {
-            actor.graphics.use(
-              new ex.Rectangle({
-                width: tilemap.metrics.tileWidth,
-                height: tilemap.metrics.tileHeight,
-                color: ex.Color.fromHex("#65718a"),
-              }),
-            );
-          }
-          scene.add(actor);
+  for (const tilemap of plan.tilemaps) {
+    for (const layer of tilemap.layers) {
+      const cells = layer.cells ?? [];
+      for (let index = 0; index < cells.length; index += 1) {
+        const frame = cells[index];
+        if (frame === undefined || frame < 0) continue;
+        const column = index % tilemap.metrics.columns;
+        const row = Math.floor(index / tilemap.metrics.columns);
+        const actor = new ex.Actor({
+          pos: ex.vec(
+            tilemap.offset.x + column * tilemap.metrics.tileWidth + tilemap.metrics.tileWidth / 2,
+            tilemap.offset.y + row * tilemap.metrics.tileHeight + tilemap.metrics.tileHeight / 2,
+          ),
+          width: tilemap.metrics.tileWidth,
+          height: tilemap.metrics.tileHeight,
+        });
+        actor.z = tilemap.zIndex + layer.zIndex;
+        const graphic = getGraphic(tilemap.graphicsRef, frame);
+        if (graphic) {
+          actor.graphics.use(graphic);
+        } else {
+          actor.graphics.use(
+            new ex.Rectangle({
+              width: tilemap.metrics.tileWidth,
+              height: tilemap.metrics.tileHeight,
+              color: ex.Color.fromHex("#65718a"),
+            }),
+          );
         }
+        scene.add(actor);
       }
     }
+  }
 
-    for (const entity of plan.entities) {
-      const transform = entity.transform;
-      const graphic = getGraphic(entity.graphicsRef, 0, true);
-      const actor = new ex.Actor({
-        pos: ex.vec(transform.pos.x, transform.pos.y),
-        width: graphic?.width ?? entity.collider?.width ?? (entity.collider?.radius ?? 16) * 2,
-        height: graphic?.height ?? entity.collider?.height ?? (entity.collider?.radius ?? 16) * 2,
-        anchor: ex.vec(transform.anchor.x, transform.anchor.y),
-        rotation: transform.rotation,
-        scale: ex.vec(transform.scale.x, transform.scale.y),
-      });
-      actor.z = 0;
-      if (graphic) actor.graphics.use(graphic);
-      else {
-        actor.graphics.use(
-          new ex.Rectangle({
-            width: entity.collider?.width ?? 24,
-            height: entity.collider?.height ?? 24,
-            color: ex.Color.fromHex("#5b9dff"),
-          }),
-        );
-      }
-
-      const snippetModule = entity.snippetPath ? snippetModules[entity.snippetPath] : null;
-      const Controller = snippetModule?.[entity.snippetClassName];
-      if (typeof Controller === "function") {
-        const controller = new Controller();
-        const context = { actor, scene, engine };
-        // Runs when this actor's scene first updates, not at boot.
-        actor.on("initialize", () => controller.onInitialize?.(context));
-        actor.on("preupdate", event => controller.onPreUpdate?.({ ...context, delta: event.delta }));
-        actor.on("postupdate", event => controller.onPostUpdate?.({ ...context, delta: event.delta }));
-      }
-      scene.add(actor);
+  for (const entity of plan.entities) {
+    const transform = entity.transform;
+    const graphic = getGraphic(entity.graphicsRef, 0, true);
+    const actor = new ex.Actor({
+      pos: ex.vec(transform.pos.x, transform.pos.y),
+      width: graphic?.width ?? entity.collider?.width ?? (entity.collider?.radius ?? 16) * 2,
+      height: graphic?.height ?? entity.collider?.height ?? (entity.collider?.radius ?? 16) * 2,
+      anchor: ex.vec(transform.anchor.x, transform.anchor.y),
+      rotation: transform.rotation,
+      scale: ex.vec(transform.scale.x, transform.scale.y),
+    });
+    actor.z = 0;
+    if (graphic) {
+      actor.graphics.use(graphic);
+    } else {
+      actor.graphics.use(
+        new ex.Rectangle({
+          width: entity.collider?.width ?? 24,
+          height: entity.collider?.height ?? 24,
+          color: ex.Color.fromHex("#5b9dff"),
+        }),
+      );
     }
-    return scene;
-  };
 
+    const snippetModule = entity.snippetPath ? snippetModules[entity.snippetPath] : null;
+    const Controller = snippetModule?.[entity.snippetClassName];
+    if (typeof Controller === "function") {
+      const controller = new Controller();
+      const getContext = () => ({ actor, scene, engine: engineRef.current });
+      // Runs when this actor's scene first updates, not at boot.
+      actor.on("initialize", () => controller.onInitialize?.(getContext()));
+      actor.on("preupdate", event => controller.onPreUpdate?.({ ...getContext(), delta: event.delta }));
+      actor.on("postupdate", event => controller.onPostUpdate?.({ ...getContext(), delta: event.delta }));
+    }
+
+    for (const [componentName, componentSnippet] of Object.entries(entity.componentSnippets ?? {})) {
+      const componentModule = snippetModules[componentSnippet.path];
+      const ComponentClass = componentModule?.[componentSnippet.className];
+      if (typeof ComponentClass === "function") {
+        const component = new ComponentClass();
+        Object.assign(component, entity.components[componentName]?.props ?? {});
+        actor.addComponent(component);
+      }
+    }
+    scene.add(actor);
+  }
+
+  return scene;
+}
+
+async function boot() {
+  await fetchJson("./scene-plan.json", "boot scene plan");
+  const engineConfig = await fetchJson("./engine-config.json", "engine config").catch(() => ({}));
+  const { defaultSceneId, scenes } = await fetchJson("./scene-plans.json", "scene plans");
+
+  const plans = Object.values(scenes);
+  const allGraphics = Object.assign({}, ...plans.map(plan => plan.graphics ?? {}));
+  const allEntities = plans.flatMap(plan => plan.entities);
+  const allTilemaps = plans.flatMap(plan => plan.tilemaps);
+
+  const sourcePaths = collectSourcePaths(plans, allGraphics, allEntities, allTilemaps);
+  const imageSources = await loadImageSources(sourcePaths);
+  const spriteSheets = buildSpriteSheets(allGraphics, imageSources);
+  const fallbackBounds = computeFallbackBounds(allTilemaps);
+  const getGraphic = createGraphicResolver(allGraphics, imageSources, spriteSheets);
+
+  const engineRef = { current: null };
+  const sceneMap = {};
   for (const [id, plan] of Object.entries(scenes)) {
-    engine.addScene(id, buildScene(plan));
+    sceneMap[id] = buildScene(plan, fallbackBounds, getGraphic, engineRef);
+  }
+
+  const engine = createEngine(undefined, sceneMap);
+  engineRef.current = engine;
+
+  if (!engineConfig.canvasElementId && engine.canvas) {
+    engine.canvas.id = "game";
+  }
+  if (engineConfig.width === undefined && engineConfig.viewport === undefined && engine.screen?.viewport) {
+    engine.screen.viewport.width = fallbackBounds.width;
+  }
+  if (engineConfig.height === undefined && engineConfig.viewport === undefined && engine.screen?.viewport) {
+    engine.screen.viewport.height = fallbackBounds.height;
+  }
+
+  for (const [id, scene] of Object.entries(sceneMap)) {
+    if (!engine.scenes[id]) {
+      engine.addScene(id, scene);
+    }
   }
 
   await engine.start();
@@ -187,6 +249,7 @@ async function boot() {
 
 boot().catch(error => {
   const message = error instanceof Error ? error.message : String(error);
-  document.querySelector("#error").textContent = message;
+  const errorEl = document.querySelector("#error");
+  if (errorEl) errorEl.textContent = message;
   console.error(error);
 });
