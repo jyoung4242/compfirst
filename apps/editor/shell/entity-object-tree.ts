@@ -66,6 +66,15 @@ export class EntityObjectTree extends LitElement {
       color: var(--text-primary, #e6eaf2);
     }
 
+    .row > .item:first-child {
+      flex: 1;
+    }
+
+    .row > .item + .item {
+      width: 28px;
+      justify-content: center;
+    }
+
     .empty {
       padding: 3px 6px;
       color: var(--text-dim, #6e788d);
@@ -136,6 +145,7 @@ export class EntityObjectTree extends LitElement {
     componentRecipes: ComponentRecipe[],
     activeComponentId: string | null | undefined,
     dirtyRecipeIds: string[],
+    attachToEntityId?: string,
   ) {
     return html`
       <div>
@@ -150,14 +160,24 @@ export class EntityObjectTree extends LitElement {
               const propCount = component.properties ? Object.keys(component.properties).length : 0;
 
               return html`
-                <button
-                  class="item ${component.id === activeComponentId ? "active" : ""}"
-                  data-component-select=${component.id}
-                  @click=${() => this.selectComponent(component.id)}
-                >
-                  <span>${component.name ?? component.id}${isDirty ? " *" : ""}</span>
-                  <span class="tag"> ${component.properties ? `${propCount} props` : "Component"} </span>
-                </button>
+                <div class="row">
+                  <button
+                    class="item ${component.id === activeComponentId ? "active" : ""}"
+                    data-component-select=${component.id}
+                    @click=${() => this.selectComponent(component.id)}
+                  >
+                    <span>${component.name ?? component.id}${isDirty ? " *" : ""}</span>
+                    <span class="tag"> ${component.properties ? `${propCount} props` : "Component"} </span>
+                  </button>
+                  ${attachToEntityId
+                    ? html`<button
+                        class="item"
+                        data-component-attach=${component.id}
+                        title="Attach component to selected entity"
+                        @click=${() => this.store.attachComponentToEntity(attachToEntityId, component.id)}
+                      >+</button>`
+                    : nothing}
+                </div>
               `;
             })
           : html`<div class="empty">No component recipes</div>`}
@@ -200,7 +220,12 @@ export class EntityObjectTree extends LitElement {
           : html`<div class="empty">No entity recipes</div>`}
       </div>
 
-      ${this.renderComponentRecipes(this.getComponentRecipes(), project.activeComponentId, project.dirtyRecipeIds)}
+      ${this.renderComponentRecipes(
+        this.getComponentRecipes(),
+        project.activeComponentId,
+        project.dirtyRecipeIds,
+        activeEntityId ?? undefined,
+      )}
       ${activeEntity
         ? html`
             <div>
@@ -214,8 +239,13 @@ export class EntityObjectTree extends LitElement {
                 : attachedEntries.map(
                     ([name, def]) => html`
                       <div class="row">
-                        <span>${name}</span>
-                        <span class="tag">${def.type}</span>
+                        <span>${name}<span class="tag"> · ${def.type}</span></span>
+                        <button
+                          class="item"
+                          data-component-remove=${name}
+                          title="Remove component instance"
+                          @click=${() => this.store.removeComponentFromEntity(activeEntityId!, name)}
+                        >×</button>
                       </div>
                     `,
                   )}

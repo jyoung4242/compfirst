@@ -21,6 +21,7 @@ export const TAB_LABELS: Readonly<Record<EditorTabId, string>> = {
   script: "Script",
   components: "Components",
   inputMap: "Input Map",
+  engine: "Engine",
 };
 
 export type DockId = "objectTree" | "inspector";

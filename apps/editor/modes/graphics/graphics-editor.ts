@@ -523,12 +523,12 @@ export class GraphicsEditor extends LitElement {
           ${d.sourceViews
             ? html`
                 <h3>Manual frames</h3>
-                ${d.sourceViews.map((view, index) => html`<div class="form-row">
+                ${(d.sourceViews ?? []).map((view, index) => html`<div class="form-row">
                   ${this.numberField(`Frame ${index + 1} X`, view.x, x => setSourceView(index, { x }))}
                   ${this.numberField("Y", view.y, y => setSourceView(index, { y }))}
                   ${this.numberField("Width", view.width, width => setSourceView(index, { width }), 1)}
                   ${this.numberField("Height", view.height, height => setSourceView(index, { height }), 1)}
-                  <button @click=${() => this.patch({ sourceViews: d.sourceViews!.filter((_, i) => i !== index) })} ?disabled=${d.sourceViews.length === 1}>Remove</button>
+                  <button @click=${() => this.patch({ sourceViews: (d.sourceViews ?? []).filter((_, i) => i !== index) })} ?disabled=${(d.sourceViews ?? []).length === 1}>Remove</button>
                 </div>`)}
                 <button @click=${() => this.patch({ sourceViews: [...d.sourceViews!, { x: 0, y: 0, width: grid.spriteWidth, height: grid.spriteHeight }] })}>+ Add manual frame</button>
               `

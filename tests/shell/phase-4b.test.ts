@@ -35,6 +35,21 @@ async function createExportStore() {
         frameHeight: 16,
         animations: { idle: { frames: [0, 1], frameDurationMs: 120, loop: true } },
       },
+      'recipes/components/health.recipe.json': {
+        schemaVersion: 1,
+        id: 'component:health',
+        kind: 'component',
+        name: 'Health',
+        properties: {
+          max: { type: 'number', default: 100 },
+          label: { type: 'string', default: 'hero' },
+        },
+        snippetRef: {
+          path: 'snippets/health_component.snippet.ts',
+          className: 'HealthComponent',
+          expectedHash: hashSnippetContent('import { Component } from "excalibur";\nexport class HealthComponent extends Component {}\n'),
+        },
+      },
       'recipes/scenes/start.recipe.json': {
         schemaVersion: 1,
         id: 'scene:start',
@@ -43,7 +58,11 @@ async function createExportStore() {
         slots: { hero: { id: 'hero', entityRef: 'entity:hero', layer: 'actors' } },
       },
     },
-    snippets: { 'snippets/hero_controller.snippet.ts': heroSnippet },
+    snippets: {
+      'snippets/hero_controller.snippet.ts': heroSnippet,
+      'snippets/health_component.snippet.ts':
+        'import { Component } from "excalibur";\nexport class HealthComponent extends Component {}\n',
+    },
     assets: {
       'assets/images/hero.png': new Uint8Array([1, 2, 3, 4]),
       'assets/audio/hit.ogg': new Uint8Array([5, 6]),
@@ -112,8 +131,13 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
     expect(files['assets/fonts/game.woff2']).toEqual(new Uint8Array([7, 8]));
     expect(files['runtime/excalibur.min.js']).toEqual(runtimeBundle);
     expect(files['runtime/LICENSE.md']).toEqual(runtimeLicense);
-    expect(strFromU8(files['snippets_compiled/0.js']!)).toContain('../runtime/excalibur.min.js');
-    expect(strFromU8(files['snippets_compiled/0.js']!)).toContain('HeroController');
+    const compiledSnippets = Object.entries(files)
+      .filter(([path]) => path.startsWith('snippets_compiled/'))
+      .map(([, content]) => strFromU8(content!));
+    expect(compiledSnippets.some(source => source.includes('../runtime/excalibur.min.js'))).toBe(true);
+    expect(compiledSnippets.some(source => source.includes('HeroController'))).toBe(true);
+    expect(files['snippets/health_component.snippet.ts']).toBeDefined();
+    expect(compiledSnippets.some(source => source.includes('HealthComponent'))).toBe(true);
     expect(strFromU8(files['game.js']!)).toContain('snippets/hero_controller.snippet.ts');
     expect(strFromU8(files['game.js']!)).toContain("fetch('./scene-plan.json')");
   });

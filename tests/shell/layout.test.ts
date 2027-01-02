@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_EDITOR_SHELL_LAYOUT,
+  EditorShellLayoutSchema,
   MAX_DOCK_WIDTH,
   MIN_DOCK_WIDTH,
 } from '@compfirst/adapters';
@@ -15,6 +16,16 @@ import {
 } from '../../apps/editor/store/layout.js';
 
 describe('EditorShellLayout contract', () => {
+  it('migrates older layouts by making the Engine tab visible', () => {
+    const oldLayout = structuredClone(DEFAULT_EDITOR_SHELL_LAYOUT) as {
+      docks: typeof DEFAULT_EDITOR_SHELL_LAYOUT.docks;
+      tabs: typeof DEFAULT_EDITOR_SHELL_LAYOUT.tabs;
+    };
+    delete (oldLayout.tabs.visible as Partial<typeof oldLayout.tabs.visible>).engine;
+    oldLayout.tabs.order = oldLayout.tabs.order.filter(tab => tab !== 'engine');
+    expect(EditorShellLayoutSchema.parse(oldLayout).tabs.visible.engine).toBe(true);
+  });
+
   it('focusTab changes activeTab only and never hides tabs', () => {
     const res = focusTab(DEFAULT_EDITOR_SHELL_LAYOUT, 'script');
     expect(res.changed).toBe(true);
@@ -55,7 +66,7 @@ describe('EditorShellLayout contract', () => {
 
   it('enforces the last-tab guardrail so at least one tab stays visible', () => {
     let state = DEFAULT_EDITOR_SHELL_LAYOUT;
-    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script'] as const) {
+    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'inputMap', 'engine'] as const) {
       state = setTabVisibility(state, id, false).layout;
     }
     expect(state.tabs.activeTab).toBe('level');

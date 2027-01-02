@@ -382,6 +382,14 @@ export class EditorShell extends LitElement {
     this.inputMapConfig = event.detail;
   }
 
+  private handleEngineConfigChange(event: CustomEvent<import("@compfirst/core").EngineConfigManifest>): void {
+    this.store.setEngineConfig(event.detail);
+  }
+
+  private async handleEngineSyncRequest(): Promise<void> {
+    await this.handleSave();
+  }
+
   private async handleSave(): Promise<void> {
     try {
       await this.store.saveAllDirty();
@@ -597,9 +605,13 @@ export class EditorShell extends LitElement {
                         ? graphics
                           ? html`
                               <p>${graphics.name ?? graphics.id}</p>
-                              <p>Source: ${graphics.assetPath}</p>
-                              <p>Frame: ${graphics.frameWidth} × ${graphics.frameHeight}</p>
-                              <p>${Object.keys(graphics.animations ?? {}).length} animations</p>
+                              <p>Source: ${"assetPath" in graphics ? graphics.assetPath : "Unavailable"}</p>
+                              <p>Frame: ${"frameWidth" in graphics && "frameHeight" in graphics
+                                ? `${graphics.frameWidth} × ${graphics.frameHeight}`
+                                : graphics.type === "spritesheet"
+                                  ? `${graphics.grid.spriteWidth} × ${graphics.grid.spriteHeight}`
+                                  : "n/a"}</p>
+                              <p>${"animations" in graphics ? Object.keys(graphics.animations ?? {}).length : 0} animations</p>
                             `
                           : html` <p>Create a graphics recipe from an imported image.</p> `
                         : html`
@@ -616,7 +628,10 @@ export class EditorShell extends LitElement {
     const visibleTabs = getVisibleTabs(layout);
     const activeTab = layout.tabs.activeTab;
 
-    const dirtyCount = this.store.project.dirtyRecipeIds.length + this.store.project.dirtySnippetPaths.length;
+    const dirtyCount =
+      this.store.project.dirtyRecipeIds.length +
+      this.store.project.dirtySnippetPaths.length +
+      Number(this.store.project.dirtyEngineConfig);
 
     const { errorCount, warningCount, items: diagnostics } = this.store.diagnostics;
 
@@ -669,11 +684,15 @@ export class EditorShell extends LitElement {
             .store=${this.store}
             .component=${this.store.project.activeComponentId ? (this.store.getComponentRaw(this.store.project.activeComponentId) ?? null) : null}
             .inputMapConfig=${this.inputMapConfig}
+            .engineConfig=${this.store.project.engineConfig}
+            .engineConfigDirty=${this.store.project.dirtyEngineConfig}
             @component-create-request=${this.handleComponentCreateRequest}
             @component-change=${this.handleComponentChange}
             @component-snippet-create-request=${this.handleComponentSnippetCreateRequest}
             @component-snippet-open-request=${this.handleComponentSnippetOpenRequest}
             @config-changed=${this.handleInputMapConfigChange}
+            @engine-config-change=${this.handleEngineConfigChange}
+            @engine-sync-request=${this.handleEngineSyncRequest}
           ></editor-mode-host>
         </main>
 

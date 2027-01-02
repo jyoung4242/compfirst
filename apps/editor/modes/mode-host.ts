@@ -12,6 +12,7 @@ import "./assets/asset-browser.js";
 import "./graphics/graphics-editor.js";
 import "./components/component-composer.js";
 import "./input-mapper/input-mapper-tab.js";
+import "./engine/engine-config-tab.js";
 import { createDefaultInputMapConfig, type InputMapConfig } from "./input-mapper/input-mapper.types.js";
 
 const MODE_DESCRIPTIONS: Record<EditorTabId, string> = {
@@ -19,6 +20,7 @@ const MODE_DESCRIPTIONS: Record<EditorTabId, string> = {
   entity: "Isolated Entity Composer at (0, 0) with collider, anchor, rotation, and scale gizmos (Phase 2).",
   components: "Reusable component definitions with typed properties, default values, and optional snippet implementation.",
   inputMap: "Author and export context-based keyboard, gamepad, and pointer input mappings.",
+  engine: "Configure serializable Excalibur Engine options and preview the generated TypeScript.",
   tilemap: "Decoupled TileMap recipe authoring with grid metrics, layers, IntGrid masks, and exported ports (Phase 3).",
   graphics: "Reusable spritesheet recipes, frame slicing, and animation preview.",
   assets: "Import and browse project images, audio, and fonts.",
@@ -90,6 +92,8 @@ export class EditorModeHost extends LitElement {
   @property({ attribute: false }) store?: EditorStore;
   @property({ attribute: false }) component: ComponentRecipe | null = null;
   @property({ attribute: false }) inputMapConfig: InputMapConfig = createDefaultInputMapConfig();
+  @property({ attribute: false }) engineConfig: import("@compfirst/core").EngineConfigManifest = { version: 1 };
+  @property({ type: Boolean }) engineConfigDirty = false;
 
   private handlePointerMove(event: PointerEvent): void {
     if (!this.store || !isSpatialMode(this.activeTab)) return;
@@ -111,6 +115,14 @@ export class EditorModeHost extends LitElement {
     }
     if (this.activeTab === "inputMap") {
       return html`<input-mapper-tab .config=${this.inputMapConfig}></input-mapper-tab>`;
+    }
+    if (this.activeTab === "engine") {
+      return html`
+        <engine-config-tab
+          .manifest=${this.engineConfig}
+          .dirty=${this.engineConfigDirty}
+        ></engine-config-tab>
+      `;
     }
     if (this.activeTab === "tilemap" && this.store) {
       return html`<tilemap-editor .store=${this.store}></tilemap-editor>`;

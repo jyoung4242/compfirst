@@ -6,8 +6,7 @@ export const SnippetRefSchema = z.object({
   className: z.string().min(1).optional(),
   expectedHash: z
     .string()
-    .regex(/^[a-f0-9]{64}$/i, "expectedHash must be a 64-character hex SHA-256 digest.")
-    .optional(),
+    .regex(/^[a-f0-9]{64}$/i, "expectedHash must be a 64-character hex SHA-256 digest."),
 });
 
 export const ColliderConfigSchema = z.discriminatedUnion("shape", [

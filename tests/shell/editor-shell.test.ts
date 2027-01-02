@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MemoryFileSystemAdapter } from '@compfirst/adapters';
+import { createActorPreset } from '@compfirst/core';
 import { EditorStore } from '../../apps/editor/store/store.js';
 import '../../apps/editor/shell/editor-shell.js';
 import type { EditorShell } from '../../apps/editor/shell/editor-shell.js';
@@ -38,8 +39,9 @@ describe('<editor-shell> integration & event contracts', () => {
     expect(el.shadowRoot!.querySelector('[data-dock="inspector"]')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-mode-host')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-footer-nav')).not.toBeNull();
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(8);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(9);
     expect(tabBar.shadowRoot!.querySelector('[data-tab="inputMap"]')?.textContent).toContain('Input Map');
+    expect(tabBar.shadowRoot!.querySelector('[data-tab="engine"]')?.textContent).toContain('Engine');
   });
 
   it('focuses center tabs without hiding them and updates spatial readout gating', async () => {
@@ -51,7 +53,7 @@ describe('<editor-shell> integration & event contracts', () => {
     await flush(el);
 
     expect(el.store.layout.tabs.activeTab).toBe('script');
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(8);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(9);
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).toBeNull();
 
     // Switch to graphics (spatial) -> spatial readout returns
@@ -82,6 +84,71 @@ describe('<editor-shell> integration & event contracts', () => {
     inputMap = modeHost.shadowRoot!.querySelector('input-mapper-tab') as HTMLElement & { updateComplete: Promise<boolean> };
     await inputMap.updateComplete;
     expect(inputMap.shadowRoot!.querySelector('[aria-label="Action name"]')).not.toBeNull();
+  });
+
+  it('mounts Engine settings, shows precedence warnings, updates the preview, and resets one override', async () => {
+    const { el, store, tabBar } = await mountShell();
+    store.setEngineConfig({
+      version: 1,
+      width: 1280,
+      viewport: { width: 1280, height: 720 },
+      fixedUpdateFps: 60,
+      fixedUpdateTimestep: 16.67,
+    });
+    (tabBar.shadowRoot!.querySelector('[data-tab="engine"]') as HTMLButtonElement).click();
+    await flush(el);
+
+    const modeHost = el.shadowRoot!.querySelector('editor-mode-host') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await modeHost.updateComplete;
+    const engineTab = modeHost.shadowRoot!.querySelector('engine-config-tab') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await engineTab.updateComplete;
+    expect(engineTab.shadowRoot!.querySelector('[data-warning="fixedUpdateTimestep"]')).not.toBeNull();
+    expect(engineTab.shadowRoot!.querySelector('[data-warning="viewport-conflict"]')).not.toBeNull();
+    expect(engineTab.shadowRoot!.querySelector('[data-property="width"] input')?.hasAttribute('disabled')).toBe(true);
+
+    const resolutionPreset = engineTab.shadowRoot!.querySelector<HTMLSelectElement>('[aria-label="Resolution preset"]')!;
+    resolutionPreset.value = '1280x720';
+    resolutionPreset.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+    await flush(el);
+    await engineTab.updateComplete;
+    expect(store.project.engineConfig.resolution).toEqual({ width: 1280, height: 720 });
+
+    const fps = engineTab.shadowRoot!.querySelector<HTMLInputElement>('[data-property="maxFps"] input')!;
+    fps.value = '60';
+    fps.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    await flush(el);
+    await engineTab.updateComplete;
+    expect(engineTab.shadowRoot!.querySelector('pre code')?.textContent).toContain('maxFps: 60');
+
+    (engineTab.shadowRoot!.querySelector('[data-property="width"] .reset') as HTMLButtonElement).click();
+    await flush(el);
+    await engineTab.updateComplete;
+    expect(store.project.engineConfig.width).toBeUndefined();
+    expect(engineTab.shadowRoot!.querySelector('pre code')?.textContent).not.toContain('width: 1280');
+  });
+
+  it('persists engine configuration and raw overrides through project reload', async () => {
+    const adapter = new MemoryFileSystemAdapter();
+    const store = new EditorStore({ adapter });
+    await store.loadFromAdapter();
+    store.setEngineConfig({
+      version: 1,
+      pixelArt: true,
+      rawOverrides: { lighting: '{ ambientLight: ex.Color.White }' },
+    });
+    expect(store.project.dirtyEngineConfig).toBe(true);
+
+    await store.saveAllDirty();
+    expect(store.project.dirtyEngineConfig).toBe(false);
+
+    const reloaded = new EditorStore({ adapter });
+    await reloaded.loadFromAdapter();
+    expect(reloaded.project.engineConfig).toEqual(store.project.engineConfig);
+    expect(reloaded.project.dirtyEngineConfig).toBe(false);
   });
 
   it('creates a component from the Components tab composer', async () => {
@@ -145,6 +212,91 @@ describe('<editor-shell> integration & event contracts', () => {
     );
   });
 
+  it('attaches a component recipe instance to the selected entity', async () => {
+    const adapter = new MemoryFileSystemAdapter({
+      recipes: {
+        'recipes/entities/player.recipe.json': createActorPreset('entity:player', { name: 'Player' }),
+      },
+    });
+    const store = new EditorStore({ adapter, projectName: 'component-attach-test' });
+    await store.loadFromAdapter();
+    const componentId = store.createComponent({
+      name: 'Health',
+      properties: {
+        max: { type: 'number', default: 100 },
+        label: { type: 'string', default: 'hero' },
+      },
+    });
+    store.setActiveEntity('entity:player');
+
+    const { el, tabBar } = await mountShell(store);
+    (tabBar.shadowRoot!.querySelector('[data-tab="entity"]') as HTMLButtonElement).click();
+    await flush(el);
+    const tree = el.shadowRoot!.querySelector('entity-object-tree') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await tree.updateComplete;
+
+    const attachButton = tree.shadowRoot!.querySelector<HTMLButtonElement>(
+      `[data-component-attach="${componentId}"]`,
+    );
+    expect(attachButton).not.toBeNull();
+    attachButton!.click();
+    await tree.updateComplete;
+
+    expect(store.getEntityRaw('entity:player')?.components?.health).toEqual({
+      type: componentId,
+      props: { max: 100, label: 'hero' },
+    });
+
+    const inspector = el.shadowRoot!.querySelector('entity-inspector') as HTMLElement & {
+      updateComplete: Promise<boolean>;
+    };
+    await inspector.updateComplete;
+    const maxField = inspector.shadowRoot!.querySelector<HTMLInputElement>('[data-component-field="health.max"]');
+    const labelField = inspector.shadowRoot!.querySelector<HTMLInputElement>('[data-component-field="health.label"]');
+    expect(maxField?.value).toBe('100');
+    expect(labelField?.value).toBe('hero');
+
+    maxField!.value = '150';
+    maxField!.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(store.getEntityRaw('entity:player')?.components?.health?.props).toMatchObject({ max: 150 });
+
+    tree.shadowRoot!.querySelector<HTMLButtonElement>('[data-component-remove="health"]')!.click();
+    expect(store.getEntityRaw('entity:player')?.components?.health).toBeUndefined();
+  });
+
+  it('renames a component recipe id with its display name and updates attached references on save', async () => {
+    const adapter = new MemoryFileSystemAdapter({
+      recipes: {
+        'recipes/entities/player.recipe.json': createActorPreset('entity:player', { name: 'Player' }),
+      },
+    });
+    const store = new EditorStore({ adapter, projectName: 'component-rename-test' });
+    await store.loadFromAdapter();
+    const oldId = store.createComponent({
+      name: 'New Component',
+      properties: { max: { type: 'number', default: 100 } },
+    });
+    store.attachComponentToEntity('entity:player', oldId);
+
+    const component = store.getComponentRaw(oldId)!;
+    const { id, kind, schemaVersion, ...draft } = component;
+    expect(store.updateComponent(id, { ...draft, name: 'Health' })).toBe(true);
+
+    const newId = 'component:health';
+    expect(store.getComponentRaw(oldId)).toBeUndefined();
+    expect(store.getComponentRaw(newId)?.name).toBe('Health');
+    expect(store.getEntityRaw('entity:player')?.components?.['new_component']?.type).toBe(newId);
+    expect(store.project.activeComponentId).toBe(newId);
+
+    await store.saveAllDirty();
+    const reloaded = new EditorStore({ adapter, projectName: 'component-rename-test' });
+    await reloaded.loadFromAdapter();
+    expect(reloaded.getComponentRaw(newId)?.name).toBe('Health');
+    expect(reloaded.getEntityRaw('entity:player')?.components?.['new_component']?.type).toBe(newId);
+  });
+
   it('hides docks via Footer pills and enforces last-tab guardrail toast', async () => {
     const { el, footer } = await mountShell();
 
@@ -152,7 +304,7 @@ describe('<editor-shell> integration & event contracts', () => {
     await flush(el);
     expect(el.shadowRoot!.querySelector('[data-dock="objectTree"]')).toBeNull();
 
-    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'inputMap']) {
+    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'inputMap', 'engine']) {
       (footer.shadowRoot!.querySelector(`[data-tab-toggle="${id}"]`) as HTMLButtonElement).click();
       await flush(el);
     }

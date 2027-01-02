@@ -1,4 +1,11 @@
-import { validateRecipe, verifySnippet, type Recipe, type SnippetRef } from '@compfirst/core';
+import {
+  EngineConfigManifestSchema,
+  validateRecipe,
+  verifySnippet,
+  type EngineConfigManifest,
+  type Recipe,
+  type SnippetRef,
+} from '@compfirst/core';
 import {
   EditorShellLayoutSchema,
   isRecipeExportPath,
@@ -21,6 +28,8 @@ import {
 export interface ElectronPreloadBridge {
   invoke(channel: 'project:readLayout'): Promise<unknown>;
   invoke(channel: 'project:writeLayout', layout: EditorShellLayout): Promise<void>;
+  invoke(channel: 'project:readEngineConfig'): Promise<unknown>;
+  invoke(channel: 'project:writeEngineConfig', config: EngineConfigManifest): Promise<void>;
   invoke(channel: 'recipes:list'): Promise<string[]>;
   invoke(channel: 'recipes:read', path: string): Promise<unknown>;
   invoke(channel: 'recipes:write', path: string, recipe: Recipe): Promise<void>;
@@ -49,6 +58,17 @@ export class ElectronFileSystemAdapter implements FileSystemAdapter {
   async writeLayout(layout: EditorShellLayout): Promise<void> {
     const validated = EditorShellLayoutSchema.parse(layout);
     await this.bridge.invoke('project:writeLayout', validated);
+  }
+
+  async readEngineConfig(): Promise<EngineConfigManifest | null> {
+    const raw = await this.bridge.invoke('project:readEngineConfig');
+    if (raw === null || raw === undefined) return null;
+    return EngineConfigManifestSchema.parse(raw);
+  }
+
+  async writeEngineConfig(config: EngineConfigManifest): Promise<void> {
+    const validated = EngineConfigManifestSchema.parse(config);
+    await this.bridge.invoke('project:writeEngineConfig', validated);
   }
 
   async listRecipes(): Promise<string[]> {

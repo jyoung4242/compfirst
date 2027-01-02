@@ -38,6 +38,7 @@ export interface HydratedEntityPlan {
   collider?: ColliderConfig;
   graphicsRef?: string;
   components: Record<string, ComponentDef>;
+  componentSnippets?: Record<string, { path: string; className: string }>;
   props: Record<string, unknown>;
   snippetPath?: string;
   snippetClassName?: string;
@@ -227,6 +228,20 @@ export function buildScenePlan(
     .sort((a, b) => a.localeCompare(b))
     .map((slotId) => buildEntityPlan(resolved.slots[slotId]!));
 
+  for (const entity of entities) {
+    for (const [componentName, componentDef] of Object.entries(entity.components)) {
+      const componentRecipe = registry.get(componentDef.type);
+      if (componentRecipe?.kind !== 'component' || !componentRecipe.snippetRef) continue;
+      const snippetRef = componentRecipe.snippetRef;
+      if (!snippetRef.className) continue;
+      entity.componentSnippets ??= {};
+      entity.componentSnippets[componentName] = {
+        path: snippetRef.path,
+        className: snippetRef.className,
+      };
+    }
+  }
+
   const plan: HydratedScenePlan = {
     sceneId: resolved.id,
     camera: sanitizeValue(resolved.camera) as CameraConfig,
@@ -247,15 +262,55 @@ export function buildScenePlan(
     if (!recipe) continue;
     const resolved = resolveGraphicsRecipe(registry, graphicsId);
     const data = resolved.data as unknown as GraphicsRecipe;
-    graphics[graphicsId] = {
-      id: graphicsId,
-      assetPath: data.assetPath,
-      frameWidth: data.frameWidth,
-      frameHeight: data.frameHeight,
-      margin: data.margin,
-      spacing: data.spacing,
-    };
-    if (data.animations !== undefined) graphics[graphicsId]!.animations = data.animations;
+    if (data.type === 'sprite') {
+      graphics[graphicsId] = {
+        id: graphicsId,
+        assetPath: data.assetPath,
+        frameWidth: data.frameWidth ?? ('sourceView' in data ? data.sourceView?.width : undefined) ?? 32,
+        frameHeight: data.frameHeight ?? ('sourceView' in data ? data.sourceView?.height : undefined) ?? 32,
+        margin: data.margin ?? 0,
+        spacing: data.spacing ?? 0,
+      };
+      if (data.animations) {
+        const animations: Record<string, GraphicsAnimation> = {};
+        for (const [animationId, animation] of Object.entries(data.animations)) {
+          if ('durationMs' in animation) {
+            animations[animationId] = animation;
+          } else {
+            animations[animationId] = {
+              frames: animation.frames,
+              durationMs: animation.frameDurationMs,
+              strategy: animation.loop ? 'Loop' : 'Freeze',
+              flipH: false,
+              flipV: false,
+            };
+          }
+        }
+        graphics[graphicsId]!.animations = animations;
+      }
+    } else if (data.type === 'spritesheet') {
+      graphics[graphicsId] = {
+        id: graphicsId,
+        assetPath: data.assetPath,
+        frameWidth: data.grid.spriteWidth,
+        frameHeight: data.grid.spriteHeight,
+        margin: data.spacing.originOffset.x,
+        spacing: data.spacing.margin.x,
+      };
+      const animations: Record<string, GraphicsAnimation> = {};
+      for (const otherId of [...registry.list('graphics')].map(item => item.id).sort((a, b) => a.localeCompare(b))) {
+        const animation = registry.get(otherId);
+        if (animation?.kind !== 'graphics' || animation.type !== 'animation' || animation.sheetId !== graphicsId) continue;
+        animations[otherId] = {
+          frames: animation.frames.map(frame => frame.frameIndex),
+          durationMs: animation.frames[0]?.durationMs ?? 100,
+          strategy: animation.strategy,
+          flipH: animation.flipH,
+          flipV: animation.flipV,
+        };
+      }
+      if (Object.keys(animations).length > 0) graphics[graphicsId]!.animations = animations;
+    }
   }
   if (Object.keys(graphics).length > 0) plan.graphics = graphics;
 

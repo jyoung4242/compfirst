@@ -10,8 +10,12 @@ import {
   captureCameraToInitial,
   hashSnippetContent,
   GraphicsRecipeSchema,
+  EngineConfigManifestSchema,
+  DEFAULT_ENGINE_CONFIG,
   validateRecipe,
   verifySnippet,
+  generateComponentSnippet,
+  syncGeneratedComponentProperties,
   type Diagnostic,
   type DriftReport,
   type EntityRecipe,
@@ -34,6 +38,7 @@ import {
   type SnippetRef,
   type ComponentRecipe,
   type ComponentDraft,
+  type EngineConfigManifest,
 } from "@compfirst/core";
 import {
   DEFAULT_EDITOR_SHELL_LAYOUT,
@@ -70,6 +75,8 @@ export interface TileMapPaintAction {
 
 export interface ProjectSlice {
   projectName: string;
+  engineConfig: EngineConfigManifest;
+  dirtyEngineConfig: boolean;
   activeSceneId: string | null;
   activeEntityId: string | null;
   activeTileMapId: string | null;
@@ -226,6 +233,8 @@ export class EditorStore {
     this.layoutState = normalizeLayout(options?.initialLayout ?? DEFAULT_EDITOR_SHELL_LAYOUT);
     this.projectState = {
       projectName: options?.projectName ?? "untitled-project",
+      engineConfig: structuredClone(DEFAULT_ENGINE_CONFIG),
+      dirtyEngineConfig: false,
       activeSceneId: null,
       activeEntityId: null,
       activeTileMapId: null,
@@ -323,8 +332,20 @@ export class EditorStore {
       if (item.severity === "error") errorCount += 1;
       else if (item.severity === "warning") warningCount += 1;
     }
+
     this.diagnosticsState = { items: [...items], errorCount, warningCount };
     this.emit("diagnostics");
+  }
+
+  setEngineConfig(config: EngineConfigManifest): void {
+    const validated = EngineConfigManifestSchema.parse(config);
+    if (JSON.stringify(validated) === JSON.stringify(this.projectState.engineConfig)) return;
+    this.projectState = {
+      ...this.projectState,
+      engineConfig: structuredClone(validated),
+      dirtyEngineConfig: true,
+    };
+    this.emit("project");
   }
 
   markRecipeDirty(recipeId: string, dirty = true): void {
@@ -538,30 +559,110 @@ export class EditorStore {
 
   /** Replaces an existing component recipe with the supplied draft. */
   updateComponent(componentId: string, draft: ComponentDraft): boolean {
-    if (!this.getComponentRaw(componentId)) {
-      return false;
+    const current = this.getComponentRaw(componentId);
+    if (!current) return false;
+
+    const name = (draft.name ?? "").trim();
+    if (!name) throw new Error("Component name cannot be empty.");
+    const slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]+/g, "_")
+      .replace(/^[_\-.]+|[_\-.]+$/g, "") || "component";
+    const nextId = `component:${slug}`;
+    if (nextId !== componentId && this.projectState.registry.has(nextId)) {
+      throw new Error(`Cannot rename component "${componentId}": "${nextId}" already exists.`);
     }
 
     const validated = validateRecipe({
       ...draft,
       schemaVersion: 1,
-      id: componentId,
+      id: nextId,
       kind: "component",
+      name,
     });
 
     if (!validated.ok || !validated.data) {
       const diagnostic = validated.diagnostics[0];
 
-      throw new Error(diagnostic?.message ?? `Cannot update component recipe "${componentId}".`);
+      throw new Error(diagnostic?.message ?? `Cannot update component recipe "${nextId}".`);
     }
 
-    const registered = this.projectState.registry.register(validated.data, { allowOverwrite: true });
+    const referenceUpdates: Recipe[] = [];
+    if (nextId !== componentId) {
+      for (const recipe of this.projectState.registry.list()) {
+        if (recipe.id === componentId) continue;
+        if (recipe.kind === "component" && recipe.extends === componentId) {
+          referenceUpdates.push({ ...recipe, extends: nextId });
+        } else if (recipe.kind === "entity" && recipe.components) {
+          const components = Object.fromEntries(
+            Object.entries(recipe.components).map(([instanceName, definition]) => [
+              instanceName,
+              definition.type === componentId ? { ...definition, type: nextId } : definition,
+            ]),
+          );
+          if (Object.values(recipe.components).some(definition => definition.type === componentId)) {
+            referenceUpdates.push({ ...recipe, components });
+          }
+        }
+      }
+
+      for (const update of referenceUpdates) {
+        const result = validateRecipe(update);
+        if (!result.ok || !result.data) {
+          throw new Error(result.diagnostics[0]?.message ?? `Cannot update references to component "${componentId}".`);
+        }
+      }
+    }
+
+    const registered = this.projectState.registry.register(validated.data, { allowOverwrite: nextId === componentId });
 
     if (!registered.ok) {
-      throw new Error(registered.diagnostics[0]?.message ?? `Cannot update component recipe "${componentId}".`);
+      throw new Error(registered.diagnostics[0]?.message ?? `Cannot update component recipe "${nextId}".`);
     }
 
-    this.markRecipeDirty(componentId, true);
+    if (nextId !== componentId) {
+      for (const reference of referenceUpdates) {
+        const referenceResult = this.projectState.registry.register(reference, { allowOverwrite: true });
+        if (!referenceResult.ok) {
+          this.projectState.registry.delete(nextId);
+          throw new Error(referenceResult.diagnostics[0]?.message ?? `Cannot update references to component "${componentId}".`);
+        }
+      }
+      this.projectState.registry.delete(componentId);
+
+      const recipePaths = { ...this.projectState.recipePaths };
+      const oldPath = recipePaths[componentId];
+      delete recipePaths[componentId];
+      if (oldPath) recipePaths[nextId] = oldPath;
+
+      const dirtyRecipeIds = new Set(this.projectState.dirtyRecipeIds);
+      dirtyRecipeIds.delete(componentId);
+      dirtyRecipeIds.add(nextId);
+      for (const reference of referenceUpdates) dirtyRecipeIds.add(reference.id);
+
+      this.projectState = {
+        ...this.projectState,
+        recipePaths,
+        dirtyRecipeIds: [...dirtyRecipeIds].sort((a, b) => a.localeCompare(b)),
+        activeComponentId: this.projectState.activeComponentId === componentId ? nextId : this.projectState.activeComponentId,
+      };
+    } else {
+      this.markRecipeDirty(nextId, true);
+    }
+
+    const updatedComponent = registered.data as ComponentRecipe;
+    if (updatedComponent.snippetRef) {
+      const snippetPath = normalizeSnippetPath(updatedComponent.snippetRef.path);
+      const existing = this.projectState.snippetBuffers[snippetPath];
+      if (existing !== undefined) {
+        try {
+          this.setSnippetContent(snippetPath, syncGeneratedComponentProperties(existing, updatedComponent));
+        } catch (error) {
+          this.setGuardrailMessage(error instanceof Error ? error.message : `Could not sync component "${componentId}".`);
+        }
+      }
+    }
+
     this.revalidateRegistryDiagnostics();
     this.emit("project");
 
@@ -582,6 +683,41 @@ export class EditorStore {
   getComponentRaw(componentId: string): ComponentRecipe | undefined {
     const recipe = this.projectState.registry.get(componentId);
     return recipe?.kind === "component" ? recipe : undefined;
+  }
+
+  attachComponentToEntity(entityId: string, componentId: string): string | undefined {
+    const entity = this.projectState.registry.getEntity(entityId);
+    const component = this.getComponentRaw(componentId);
+    if (!entity || !component) return undefined;
+
+    const components = structuredClone(entity.components ?? {});
+    const baseName = (component.name ?? component.id.slice("component:".length))
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^[_-]+|[_-]+$/g, "") || "component";
+    let instanceName = baseName;
+    let suffix = 2;
+    while (components[instanceName]) {
+      instanceName = `${baseName}_${suffix}`;
+      suffix += 1;
+    }
+
+    const props: Record<string, unknown> = {};
+    for (const [name, property] of Object.entries(component.properties)) {
+      if (property.default !== undefined) props[name] = structuredClone(property.default);
+    }
+    components[instanceName] = { type: component.id, props };
+
+    return this.applyEntityOverride(entityId, "components", components) ? instanceName : undefined;
+  }
+
+  removeComponentFromEntity(entityId: string, instanceName: string): boolean {
+    const entity = this.projectState.registry.getEntity(entityId);
+    if (!entity?.components?.[instanceName]) return false;
+
+    const components = structuredClone(entity.components);
+    delete components[instanceName];
+    return this.applyEntityOverride(entityId, "components", components);
   }
 
   getSceneRaw(sceneId: string): SceneRecipe | undefined {
@@ -840,8 +976,8 @@ export class EditorStore {
     this.emit("project");
   }
 
-  createGraphicsRecipe(draft: GraphicsDraft): string {
-    const name = (draft.name ?? "").trim();
+  createGraphicsRecipe(draft: GraphicsDraft | Record<string, unknown>): string {
+    const name = typeof draft.name === "string" ? draft.name.trim() : "";
     if (!name) throw new Error("Graphics recipe name cannot be empty.");
     const baseSlug =
       name
@@ -875,7 +1011,7 @@ export class EditorStore {
   }
 
   /** Replaces the recipe with the draft, so cleared optional fields are removed. */
-  updateGraphicsRecipe(graphicsId: string, draft: GraphicsDraft): boolean {
+  updateGraphicsRecipe(graphicsId: string, draft: GraphicsDraft | Record<string, unknown>): boolean {
     if (!this.projectState.registry.getGraphics(graphicsId)) return false;
     const next = this.parseGraphicsDraft(graphicsId, draft);
     const registered = this.projectState.registry.register(next, { allowOverwrite: true });
@@ -889,15 +1025,28 @@ export class EditorStore {
     return true;
   }
 
-  private parseGraphicsDraft(id: string, draft: GraphicsDraft): GraphicsRecipe {
+  private parseGraphicsDraft(id: string, draft: GraphicsDraft | Record<string, unknown>): GraphicsRecipe {
+    let rawDraft: Record<string, unknown> = draft as Record<string, unknown>;
+    if (!("type" in rawDraft)) {
+      const existing = this.projectState.registry.getGraphics(id);
+      rawDraft = existing
+        ? { ...existing, ...rawDraft }
+        : {
+            ...rawDraft,
+            type: "sprite",
+            name: typeof rawDraft.name === "string" ? rawDraft.name : "",
+          };
+    }
+
+    const normalizedDraft = rawDraft as unknown as GraphicsDraft;
     // Only sprites and spritesheets reference an image.
-    let candidate: GraphicsDraft = draft;
-    if (draft.type === "sprite" || draft.type === "spritesheet") {
-      const assetPath = normalizeAssetPath(draft.assetPath);
+    let candidate: GraphicsDraft = normalizedDraft;
+    if (normalizedDraft.type === "sprite" || normalizedDraft.type === "spritesheet") {
+      const assetPath = normalizeAssetPath(normalizedDraft.assetPath);
       if (!this.projectState.assetPaths.includes(assetPath)) {
         throw new Error(`Cannot save graphics recipe: asset "${assetPath}" is not in this project.`);
       }
-      candidate = { ...draft, assetPath };
+      candidate = { ...normalizedDraft, assetPath };
     }
     const parsed = GraphicsRecipeSchema.safeParse({ ...candidate, schemaVersion: 1, id, kind: "graphics" });
     if (!parsed.success) {
@@ -1153,7 +1302,12 @@ export class EditorStore {
       suffix += 1;
     }
 
-    const content = `export class ${className} {\n}\n`;
+    let content: string;
+    try {
+      content = generateComponentSnippet(component, className);
+    } catch (error) {
+      throw error instanceof Error ? error : new Error(`Cannot generate a snippet for component "${componentId}".`);
+    }
     const updated = structuredClone(component);
     updated.snippetRef = {
       path,
@@ -1819,6 +1973,14 @@ export class EditorStore {
 
   async loadFromAdapter(): Promise<void> {
     if (!this.adapter) return;
+    const savedEngineConfig = await this.adapter.readEngineConfig();
+    this.projectState = {
+      ...this.projectState,
+      engineConfig: savedEngineConfig ?? structuredClone(DEFAULT_ENGINE_CONFIG),
+      dirtyEngineConfig: false,
+    };
+    this.emit("project");
+
     const savedLayout = await this.adapter.readLayout();
     if (savedLayout) {
       this.layoutState = normalizeLayout(savedLayout);
@@ -1868,10 +2030,17 @@ export class EditorStore {
   async saveAllDirty(): Promise<void> {
     const dirtySnippetPaths = [...this.projectState.dirtySnippetPaths];
     if (!this.adapter) {
-      if (dirtySnippetPaths.length > 0 || this.projectState.dirtyRecipeIds.length > 0) {
+      if (dirtySnippetPaths.length > 0 || this.projectState.dirtyRecipeIds.length > 0 || this.projectState.dirtyEngineConfig) {
         throw new Error("Cannot save project changes without a filesystem adapter.");
       }
       return;
+    }
+
+    const engineConfigSnapshot = this.projectState.dirtyEngineConfig
+      ? structuredClone(this.projectState.engineConfig)
+      : null;
+    if (engineConfigSnapshot) {
+      await this.adapter.writeEngineConfig(engineConfigSnapshot);
     }
 
     const snippetSnapshots = new Map<string, string>();
@@ -1910,6 +2079,10 @@ export class EditorStore {
     }
     this.projectState = {
       ...this.projectState,
+      dirtyEngineConfig:
+        engineConfigSnapshot === null
+          ? this.projectState.dirtyEngineConfig
+          : JSON.stringify(this.projectState.engineConfig) !== JSON.stringify(engineConfigSnapshot),
       dirtyRecipeIds: Array.from(dirtyRecipes).sort((a, b) => a.localeCompare(b)),
       dirtySnippetPaths: Array.from(dirtySnippets).sort((a, b) => a.localeCompare(b)),
       snippetBaselines,
