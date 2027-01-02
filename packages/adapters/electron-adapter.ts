@@ -33,6 +33,7 @@ export interface ElectronPreloadBridge {
   invoke(channel: 'recipes:list'): Promise<string[]>;
   invoke(channel: 'recipes:read', path: string): Promise<unknown>;
   invoke(channel: 'recipes:write', path: string, recipe: Recipe): Promise<void>;
+  invoke(channel: 'recipes:delete', path: string): Promise<void>;
   invoke(channel: 'assets:list'): Promise<string[]>;
   invoke(channel: 'assets:read', path: string): Promise<Uint8Array | ArrayBuffer | null>;
   invoke(channel: 'assets:write', path: string, content: Uint8Array): Promise<void>;
@@ -98,6 +99,11 @@ export class ElectronFileSystemAdapter implements FileSystemAdapter {
       throw new Error(`Cannot write invalid recipe "${path}": ${first}`);
     }
     await this.bridge.invoke('recipes:write', path, parsed.data);
+  }
+
+  async deleteRecipe(rawPath: string): Promise<void> {
+    const path = normalizeRecipePath(rawPath);
+    await this.bridge.invoke('recipes:delete', path);
   }
 
   async listAssets(): Promise<string[]> {

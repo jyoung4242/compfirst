@@ -50,6 +50,10 @@ function createMockElectronBridge(): {
           files.set(String(args[0]), JSON.stringify(args[1]));
           return undefined;
         }
+        case 'recipes:delete': {
+          files.delete(String(args[0]));
+          return undefined;
+        }
         case 'assets:list': {
           return Array.from(files.keys()).filter((path) => path.startsWith('assets/'));
         }
@@ -147,6 +151,8 @@ function runContractSuite(
       const readBack = await adapter.readRecipe('./recipes/entities/hero.recipe.json');
       expect(readBack.id).toBe('entity:hero');
       expect(readBack.name).toBe('Hero');
+      await adapter.deleteRecipe('recipes/entities/hero.recipe.json');
+      expect(await adapter.listRecipes()).toEqual([]);
     });
 
     it('rejects path traversal and non-recipe writes', async () => {

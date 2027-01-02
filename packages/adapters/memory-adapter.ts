@@ -131,6 +131,10 @@ export class MemoryFileSystemAdapter implements FileSystemAdapter {
     this.files.set(path, JSON.stringify(cloneJson(parsed.data), null, 2));
   }
 
+  async deleteRecipe(rawPath: string): Promise<void> {
+    this.files.delete(normalizeRecipePath(rawPath));
+  }
+
   async listAssets(): Promise<string[]> {
     return Array.from(this.assetFiles.keys()).sort((a, b) => a.localeCompare(b));
   }

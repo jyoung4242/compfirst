@@ -115,6 +115,16 @@ export class TileMapObjectTree extends LitElement {
     this.boundStore = null;
   }
 
+  private createTileMap(): void {
+    const name = window.prompt('New TileMap name');
+    if (!name?.trim()) return;
+    try {
+      this.store.createTileMap(name);
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not create TileMap: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   override render() {
     const tilemaps = this.store.project.registry.list('tilemap');
     const activeId = this.store.project.activeTileMapId;
@@ -127,7 +137,10 @@ export class TileMapObjectTree extends LitElement {
 
     return html`
       <div>
-        <div class="section-title">TileMap Recipes</div>
+        <div class="section-title">
+          <span>TileMap Recipes</span>
+          <button class="icon-btn" data-action="create-tilemap" @click=${this.createTileMap}>+ New</button>
+        </div>
         ${tilemaps.map((tm) => {
           const isDirty = this.store.project.dirtyRecipeIds.includes(tm.id);
           return html`

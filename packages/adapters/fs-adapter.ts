@@ -7,7 +7,7 @@ import {
   type SnippetRef,
 } from "@compfirst/core";
 
-export const EDITOR_TAB_IDS = ["level", "entity", "tilemap", "graphics", "assets", "script", "components", "inputMap", "engine"] as const;
+export const EDITOR_TAB_IDS = ["level", "entity", "tilemap", "graphics", "assets", "script", "components", "systems", "inputMap", "engine"] as const;
 
 export type EditorTabId = (typeof EDITOR_TAB_IDS)[number];
 
@@ -30,6 +30,7 @@ export const EditorShellLayoutSchema = z.object({
       level: z.boolean(),
       entity: z.boolean(),
       components: z.boolean(),
+      systems: z.boolean().default(true),
       tilemap: z.boolean(),
       graphics: z.boolean(),
       assets: z.boolean(),
@@ -56,6 +57,7 @@ export const DEFAULT_EDITOR_SHELL_LAYOUT: EditorShellLayout = {
       level: true,
       entity: true,
       components: true,
+      systems: true,
       tilemap: true,
       graphics: true,
       assets: true,
@@ -130,6 +132,7 @@ export interface FileSystemAdapter {
   listRecipes(): Promise<string[]>;
   readRecipe(path: string): Promise<Recipe>;
   writeRecipe(path: string, recipe: Recipe): Promise<void>;
+  deleteRecipe(path: string): Promise<void>;
 
   listAssets(): Promise<string[]>;
   readAsset(path: string): Promise<Uint8Array | null>;

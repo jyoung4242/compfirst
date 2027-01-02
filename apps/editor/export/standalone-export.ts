@@ -1,6 +1,14 @@
 import { strToU8, zipSync } from "fflate";
 import { normalizeAssetPath, normalizeRecipePath, normalizeSnippetPath } from "@compfirst/adapters";
-import { buildScenePlan, generateEngineCode, type Recipe } from "@compfirst/core";
+import {
+  buildScenePlan,
+  generateEngineCode,
+  generateSceneSystemRegistrations,
+  generateSystemCode,
+  type ComponentRecipe,
+  type CustomSystemRecipe,
+  type Recipe,
+} from "@compfirst/core";
 import type { EditorStore } from "../store/store.js";
 import runtimeTemplate from "./runtime-template.js?raw";
 
@@ -18,6 +26,7 @@ Open index.html from a local static web server. The included runtime is Excalibu
 scene-plan.json is resolved with CompFirst core's scene resolver and factory.
 It holds the boot scene; scene-plans.json holds every scene, keyed by id.
 Linked entity snippets are transpiled to JavaScript and included with their TypeScript sources.
+Assigned custom systems are generated, registered with their scene ECS worlds, and their enabled lifecycle snippets are included.
 The Excalibur.js runtime license is included under runtime/LICENSE.md.
 `;
 
@@ -35,8 +44,6 @@ const EXPORT_HTML = `<!doctype html>
     </style>
   </head>
   <body>
-    <canvas id="game"></canvas>
-    <pre id="error" role="alert"></pre>
     <script type="module" src="./game.js"></script>
   </body>
 </html>
@@ -49,6 +56,10 @@ const ESM_TRANSPILE_OPTIONS = {
   },
   reportDiagnostics: true,
 } as const;
+
+function safeModuleName(id: string): string {
+  return id.replace(/^[^:]+:/, "").replace(/[^A-Za-z0-9_.-]+/g, "_");
+}
 
 function safeRecipePath(store: EditorStore, recipe: Recipe): string {
   const currentPath = store.project.recipePaths[recipe.id];
@@ -175,6 +186,69 @@ function compileSnippets(ts: TypeScriptModule, snippets: Map<string, string>, fi
   return { pathMap, imports, mapEntries };
 }
 
+function compileGeneratedModule(ts: TypeScriptModule, source: string, fileName: string): string {
+  const compiled = transpileEsm(ts, source, `${fileName}.ts`, `Cannot generate "${fileName}"`);
+  const rewritten = compiled.replace(/(\bfrom\s*['"])excalibur(['"])/g, "$1../runtime/excalibur.min.js$2");
+  const imports = [...rewritten.matchAll(/(?:\bfrom\s*|\bimport\s*)['"]([^'"]+)['"]/g)].map(match => match[1]!);
+  const unsupported = imports.find(path => !path.startsWith("./") && !path.startsWith("../"));
+  if (unsupported) throw new Error(`Cannot generate "${fileName}": unsupported import "${unsupported}".`);
+  return rewritten;
+}
+
+function compileSystemModules(
+  ts: TypeScriptModule,
+  store: EditorStore,
+  scenes: Record<string, ReturnType<typeof buildScenePlan>>,
+  snippets: SnippetMap,
+  compiledSnippets: CompiledSnippets,
+  files: Record<string, Uint8Array>,
+): Record<string, string> {
+  const components = store.project.registry
+    .list("component")
+    .filter((recipe): recipe is ComponentRecipe => recipe.kind === "component");
+  const systems = store.project.registry
+    .list("system")
+    .filter((recipe): recipe is CustomSystemRecipe => recipe.kind === "system")
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const registeredScenes = new Set(Object.keys(scenes));
+  const activeSystems = systems.filter(
+    system => system.enabledByDefault && (system.sceneAssignments ?? []).some(sceneId => registeredScenes.has(sceneId)),
+  );
+  const moduleForSystem: Record<string, string> = {};
+  const snippetModules: Record<string, string> = {};
+  for (const [path, outputPath] of compiledSnippets.pathMap) {
+    snippetModules[path] = `../${outputPath}`;
+  }
+  const snippetSources = Object.fromEntries(snippets);
+  const snippetDiagnostics: Record<string, readonly string[]> = Object.fromEntries([...snippets.keys()].map(path => [path, []]));
+
+  activeSystems.forEach((system, index) => {
+    const fileName = `${String(index).padStart(3, "0")}-${safeModuleName(system.id)}.js`;
+    const outputPath = `systems_compiled/${fileName}`;
+    const source = generateSystemCode(system, {
+      components,
+      snippetModules,
+      snippetSources,
+      snippetDiagnostics,
+    });
+    files[outputPath] = strToU8(compileGeneratedModule(ts, source, outputPath));
+    moduleForSystem[system.id] = `../${outputPath}`;
+  });
+
+  const sceneModules: Record<string, string> = {};
+  Object.keys(scenes)
+    .sort((a, b) => a.localeCompare(b))
+    .forEach((sceneId, index) => {
+      const fileName = `${String(index).padStart(3, "0")}-${safeModuleName(sceneId)}.js`;
+      const outputPath = `scene_systems_compiled/${fileName}`;
+      const source = generateSceneSystemRegistrations(sceneId, activeSystems, moduleForSystem);
+      files[outputPath] = strToU8(compileGeneratedModule(ts, source, outputPath));
+      sceneModules[sceneId] = `./${outputPath}`;
+    });
+
+  return sceneModules;
+}
+
 async function fetchRuntimeFile(path: string, label: string): Promise<Uint8Array> {
   const response = await fetch(path);
   if (!response.ok) {
@@ -231,17 +305,38 @@ export async function buildStandaloneZip(
   const entities = plans.flatMap(scenePlan => scenePlan.entities);
   const snippets = await collectSnippets(store, entities);
   const compiledSnippets = compileSnippets(typescript, snippets, files);
+  const sceneSystemModules = compileSystemModules(typescript, store, scenes, snippets, compiledSnippets, files);
 
   for (const entity of entities) {
-    if (entity.snippetPath && !compiledSnippets.pathMap.has(normalizeSnippetPath(entity.snippetPath))) {
-      throw new Error(`Cannot export: snippet "${entity.snippetPath}" was not compiled.`);
+    const snippetPaths = [
+      ...(entity.snippetPath ? [entity.snippetPath] : []),
+      ...Object.values(entity.componentSnippets ?? {}).map(componentSnippet => componentSnippet.path),
+    ];
+    for (const snippetPath of snippetPaths) {
+      if (!compiledSnippets.pathMap.has(normalizeSnippetPath(snippetPath))) {
+        throw new Error(`Cannot export: snippet "${snippetPath}" was not compiled.`);
+      }
     }
   }
 
   files["game.js"] = strToU8(
     runtimeTemplate
       .replace("/* COMPFIRST_SNIPPET_IMPORTS */", compiledSnippets.imports.join("\n"))
-      .replace("/* COMPFIRST_SNIPPET_MAP */", compiledSnippets.mapEntries.join(",\n")),
+      .replace("/* COMPFIRST_SNIPPET_MAP */", compiledSnippets.mapEntries.join(",\n"))
+      .replace(
+        "/* COMPFIRST_SYSTEM_IMPORTS */",
+        Object.entries(sceneSystemModules)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([, modulePath], index) => `import * as sceneSystems${index} from ${JSON.stringify(modulePath)};`)
+          .join("\n"),
+      )
+      .replace(
+        "/* COMPFIRST_SYSTEM_MAP */",
+        Object.entries(sceneSystemModules)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([sceneId], index) => `${JSON.stringify(sceneId)}: sceneSystems${index}`)
+          .join(",\n"),
+      ),
   );
 
   return zipSync(files, { level: 6 });

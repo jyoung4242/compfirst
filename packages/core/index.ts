@@ -6,6 +6,7 @@ export * from './schemas/index.js';
 export * from './snippets/hash.js';
 export * from './snippets/drift.js';
 export * from './snippets/component-codegen.js';
+export * from './snippets/system-codegen.js';
 export * from './registry.js';
 export * from './resolve.js';
 export * from './factory.js';

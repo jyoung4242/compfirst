@@ -11,6 +11,7 @@ import "./script/script-editor.js";
 import "./assets/asset-browser.js";
 import "./graphics/graphics-editor.js";
 import "./components/component-composer.js";
+import "./systems/system-composer.js";
 import "./input-mapper/input-mapper-tab.js";
 import "./engine/engine-config-tab.js";
 import { createDefaultInputMapConfig, type InputMapConfig } from "./input-mapper/input-mapper.types.js";
@@ -19,6 +20,7 @@ const MODE_DESCRIPTIONS: Record<EditorTabId, string> = {
   level: "Scene layout board with tilemap attachments, entity slots, bindPort tethers, and camera frustum (Phase 3).",
   entity: "Isolated Entity Composer at (0, 0) with collider, anchor, rotation, and scale gizmos (Phase 2).",
   components: "Reusable component definitions with typed properties, default values, and optional snippet implementation.",
+  systems: "Custom Excalibur ECS systems with declarative properties, component queries, scene assignments, and snippet-backed hooks.",
   inputMap: "Author and export context-based keyboard, gamepad, and pointer input mappings.",
   engine: "Configure serializable Excalibur Engine options and preview the generated TypeScript.",
   tilemap: "Decoupled TileMap recipe authoring with grid metrics, layers, IntGrid masks, and exported ports (Phase 3).",
@@ -91,6 +93,7 @@ export class EditorModeHost extends LitElement {
   @property({ type: String }) activeTab: EditorTabId = "level";
   @property({ attribute: false }) store?: EditorStore;
   @property({ attribute: false }) component: ComponentRecipe | null = null;
+  @property({ attribute: false }) system: import("@compfirst/core").CustomSystemRecipe | null = null;
   @property({ attribute: false }) inputMapConfig: InputMapConfig = createDefaultInputMapConfig();
   @property({ attribute: false }) engineConfig: import("@compfirst/core").EngineConfigManifest = { version: 1 };
   @property({ type: Boolean }) engineConfigDirty = false;
@@ -112,6 +115,9 @@ export class EditorModeHost extends LitElement {
     }
     if (this.activeTab === "components" && this.store) {
       return html`<component-composer .recipe=${this.component}></component-composer>`;
+    }
+    if (this.activeTab === "systems" && this.store) {
+      return html`<system-composer .store=${this.store}></system-composer>`;
     }
     if (this.activeTab === "inputMap") {
       return html`<input-mapper-tab .config=${this.inputMapConfig}></input-mapper-tab>`;
