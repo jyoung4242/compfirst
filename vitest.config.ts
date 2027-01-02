@@ -32,6 +32,15 @@ export default defineConfig({
       {
         resolve: { alias: aliases },
         test: {
+          name: 'desktop',
+          environment: 'node',
+          include: ['tests/desktop/**/*.test.ts'],
+          globals: false,
+        },
+      },
+      {
+        resolve: { alias: aliases },
+        test: {
           name: 'shell',
           environment: 'jsdom',
           include: ['tests/shell/**/*.test.ts'],

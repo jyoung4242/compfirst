@@ -44,6 +44,27 @@ describe('<editor-shell> integration & event contracts', () => {
     expect(tabBar.shadowRoot!.querySelector('[data-tab="engine"]')?.textContent).toContain('Engine');
   });
 
+  it('labels desktop builds correctly and disables Run without runtime support', async () => {
+    const { el } = await mountShell();
+    const header = el.shadowRoot!.querySelector('editor-header') as HTMLElement & {
+      buildToProject: boolean;
+      canExport: boolean;
+      canRun: boolean;
+      updateComplete: Promise<boolean>;
+    };
+
+    header.canExport = true;
+    header.buildToProject = true;
+    await header.updateComplete;
+    expect(header.shadowRoot!.querySelector('[data-action="build"]')?.textContent).toContain('Build');
+
+    header.buildToProject = false;
+    header.canRun = false;
+    await header.updateComplete;
+    expect(header.shadowRoot!.querySelector('[data-action="build"]')?.textContent).toContain('Export ZIP');
+    expect((header.shadowRoot!.querySelector('[data-action="run"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it('focuses center tabs without hiding them and updates spatial readout gating', async () => {
     const { el, footer, tabBar } = await mountShell();
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).not.toBeNull();

@@ -8,6 +8,7 @@ import {
 } from '@compfirst/core';
 import {
   EditorShellLayoutSchema,
+  getStandaloneBuildPath,
   isRecipeExportPath,
   normalizeAssetPath,
   normalizeProjectPath,
@@ -23,9 +24,10 @@ import {
 
 /**
  * Narrow IPC surface exposed by Electron's `contextBridge` preload script (`§5.2`).
- * Phase 1 tests mock this interface directly; Phase 5 implements the host side.
+ * The host exposes this bridge through Electron's isolated preload context.
  */
 export interface ElectronPreloadBridge {
+  invoke(channel: 'project:getName'): Promise<string>;
   invoke(channel: 'project:readLayout'): Promise<unknown>;
   invoke(channel: 'project:writeLayout', layout: EditorShellLayout): Promise<void>;
   invoke(channel: 'project:readEngineConfig'): Promise<unknown>;
@@ -42,6 +44,8 @@ export interface ElectronPreloadBridge {
   invoke(channel: 'snippets:write', path: string, content: string): Promise<void>;
   invoke(channel: 'types:read'): Promise<Record<string, string>>;
   invoke(channel: 'types:sync', overlays: Record<string, string>): Promise<string[]>;
+  invoke(channel: 'export:writeBuildOutput', sceneId: string, files: Record<string, Uint8Array>): Promise<string>;
+  invoke(channel: 'runtime:runScene', sceneId: string): Promise<void>;
   invoke(channel: 'updater:check'): Promise<UpdaterStatus>;
   invoke(channel: 'updater:download'): Promise<UpdaterActionResult>;
   invoke(channel: 'updater:install'): Promise<UpdaterActionResult>;
@@ -162,6 +166,21 @@ export class ElectronFileSystemAdapter implements FileSystemAdapter {
     return {
       written: written.map((path) => normalizeProjectPath(path)).sort((a, b) => a.localeCompare(b)),
     };
+  }
+
+  async writeBuildOutput(sceneId: string, files: Record<string, Uint8Array>): Promise<string> {
+    getStandaloneBuildPath(sceneId);
+    const copiedFiles: Record<string, Uint8Array> = {};
+    for (const [path, content] of Object.entries(files)) {
+      if (!(content instanceof Uint8Array)) throw new Error(`Build output "${path}" must be binary data.`);
+      copiedFiles[path] = new Uint8Array(content);
+    }
+    return this.bridge.invoke('export:writeBuildOutput', sceneId, copiedFiles);
+  }
+
+  async runScene(sceneId: string): Promise<void> {
+    getStandaloneBuildPath(sceneId);
+    await this.bridge.invoke('runtime:runScene', sceneId);
   }
 
   async checkForUpdates(): Promise<UpdaterStatus> {

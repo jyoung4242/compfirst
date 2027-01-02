@@ -16,8 +16,12 @@ import { createActorPreset, hashSnippetContent } from '@compfirst/core';
 function createMockElectronBridge(): {
   bridge: ElectronPreloadBridge;
   files: Map<string, string>;
+  buildOutputs: Map<string, Record<string, Uint8Array>>;
+  runScenes: string[];
 } {
   const files = new Map<string, string>();
+  const buildOutputs = new Map<string, Record<string, Uint8Array>>();
+  const runScenes: string[] = [];
   const bridge = {
     async invoke(channel: string, ...args: unknown[]) {
       switch (channel) {
@@ -94,6 +98,17 @@ function createMockElectronBridge(): {
           }
           return written;
         }
+        case 'export:writeBuildOutput': {
+          const sceneId = String(args[0]);
+          const output = args[1] as Record<string, Uint8Array>;
+          buildOutputs.set(sceneId, Object.fromEntries(
+            Object.entries(output).map(([path, content]) => [path, new Uint8Array(content)]),
+          ));
+          return `build/${sceneId.slice('scene:'.length)}`;
+        }
+        case 'runtime:runScene':
+          runScenes.push(String(args[0]));
+          return undefined;
         case 'updater:check':
           return { supported: false, updateAvailable: false, reason: 'stubbed' };
         case 'updater:download':
@@ -106,7 +121,7 @@ function createMockElectronBridge(): {
     },
   } as ElectronPreloadBridge;
 
-  return { bridge, files };
+  return { bridge, files, buildOutputs, runScenes };
 }
 
 function runContractSuite(
@@ -254,4 +269,24 @@ runContractSuite('ElectronFileSystemAdapter (mocked preload IPC)', (snippet, ass
     files.set(path, JSON.stringify(Array.from(bytes)));
   }
   return new ElectronFileSystemAdapter(bridge);
+});
+
+it('writes desktop build output through the scoped Electron bridge', async () => {
+  const { bridge, buildOutputs } = createMockElectronBridge();
+  const adapter = new ElectronFileSystemAdapter(bridge);
+  const files = { 'index.html': new Uint8Array([60, 104, 49, 62]) };
+
+  await expect(adapter.writeBuildOutput('scene:root', files)).resolves.toBe('build/root');
+  expect(buildOutputs.get('scene:root')).toEqual(files);
+  await expect(adapter.writeBuildOutput('scene:../escape', files)).rejects.toThrow();
+});
+
+it('runs a scene through the scoped Electron bridge', async () => {
+  const { bridge, runScenes } = createMockElectronBridge();
+  const adapter = new ElectronFileSystemAdapter(bridge);
+
+  await adapter.runScene('scene:root');
+  expect(runScenes).toEqual(['scene:root']);
+  await expect(adapter.runScene('scene:../escape')).rejects.toThrow();
+  expect(runScenes).toEqual(['scene:root']);
 });

@@ -152,6 +152,38 @@ describe('Entity Composer, draft coalescing & Undo/Redo', () => {
     );
   });
 
+  it('creates and selects an entity from the Entity Composer dialog', async () => {
+    const store = await createSeededStore();
+    focusEditorTab(store, 'entity');
+
+    const shell = document.createElement('editor-shell') as EditorShell;
+    shell.store = store;
+    document.body.appendChild(shell);
+    await shell.updateComplete;
+
+    const modeHost = shell.shadowRoot!.querySelector('editor-mode-host')!;
+    await (modeHost as unknown as { updateComplete: Promise<boolean> }).updateComplete;
+    const composer = modeHost.shadowRoot!.querySelector('entity-composer') as HTMLElement & {
+      shadowRoot: ShadowRoot;
+      updateComplete: Promise<boolean>;
+    };
+    await composer.updateComplete;
+
+    (composer.shadowRoot.querySelector('[data-action="new-entity"]') as HTMLButtonElement).click();
+    await composer.updateComplete;
+    const form = composer.shadowRoot.querySelector('[data-testid="entity-create-dialog"]') as HTMLFormElement;
+    const input = composer.shadowRoot.querySelector('[data-testid="entity-create-name"]') as HTMLInputElement;
+    input.value = 'New Enemy';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await composer.updateComplete;
+
+    expect(store.project.activeEntityId).toBe('entity:new_enemy');
+    expect(store.getEntityRaw('entity:new_enemy')?.name).toBe('New Enemy');
+    expect(store.project.dirtyRecipeIds).toContain('entity:new_enemy');
+    expect(composer.shadowRoot.querySelector('[data-testid="entity-create-dialog"]')).toBeNull();
+  });
+
   it('adds a snippet from the Entity Inspector and opens it in Script', async () => {
     const store = await createSeededStore();
     store.setActiveEntity('entity:slime');

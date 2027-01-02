@@ -307,22 +307,26 @@ Phase 3 is divided into two independently releasable deliverables.
 - Add reusable `graphics:<id>` recipes with an image asset path, frame dimensions, uniform outer margin/spacing, and named animation
   frame lists. The Graphics workspace supports sheet slicing and animation preview.
 - Preserve legacy path-valued `graphicsRef` values; resolve `graphics:<id>` references into factory hydration plans.
-- Export the selected scene as a standalone ZIP containing its resolved scene plan, recipe and asset data, bundled Excalibur runtime,
-  linked TypeScript snippet sources, and transpiled snippet modules. Reject invalid scene references, missing assets/snippets, and
-  unsupported external snippet imports instead of producing an incomplete archive.
+- Build the selected scene as standalone files under `build/<scene-name>/`, including its resolved scene plan, recipe and asset data,
+  bundled Excalibur runtime, linked TypeScript snippet sources, and transpiled snippet modules. Replace that scene's previous generated
+  output on rebuild. Keep ZIP download as the browser-only fallback.
+- Reject invalid scene references, missing assets/snippets, and unsupported external snippet imports instead of producing incomplete output.
 
 **4B acceptance:**
 
 - Images, audio, and fonts import to unique project-relative paths and round-trip through both filesystem adapters.
 - Graphics recipes validate, can be created/edited/saved, and drive spritesheet slicing plus named animation preview.
 - Legacy graphics paths remain unchanged; `graphics:<id>` recipes are included in the runtime export plan.
-- Export ZIPs contain a playable Excalibur entry point, selected scene plan, recipes, assets, and compiled linked snippets; invalid
-  inputs surface a useful export error.
+- Desktop builds write a playable Excalibur entry point, selected scene plan, recipes, assets, and compiled linked snippets under
+  `build/<scene-name>/`; repeated builds replace the generated scene output and invalid inputs surface a useful error.
 
 ### Phase 5: Electron Wrapper & File Watcher (Week 6)
 
 - Wrap the Vite + Lit renderer in Electron with `contextIsolation: true`, `nodeIntegration: false`, and narrow `preload` IPC.
-- Persist `.excalibur/layout.json`, read/write `recipes/**/*.recipe.json`, and watch external edits.
+- On launch, let users open a folder containing `excalibur.project.json` or initialize a new project in an empty folder; keep the canonical project root in the main process.
+- Persist `.excalibur/layout.json`, engine configuration, recipes, assets, snippets, and type overlays through validated project-relative IPC; reject traversal and symbolic-link escapes.
+- Build and run the selected scene in a separate sandboxed window; use a loopback-only Vite server restricted to that scene's generated output during development.
+- Watch external edits.
 - Ensure OS-agnostic paths and add a minimal `src/main/updater.ts` stub gated behind `app.isPackaged`.
 
 ### Phase 6: Alpha Distribution, 3-OS Builds & Auto-Updates (Post-Spike)
@@ -352,7 +356,7 @@ Phase 3 is divided into two independently releasable deliverables.
 | **`registry.ts` & Validation** | Plugin/kind registration; `tilemap` metric mismatch warnings across attached groups; broken `limitCameraBounds` port refs.                                              |
 | **`factory.ts` Hydration**     | Parity between editor preview and standalone export; zero leakage of selection/gizmo/debug state into output.                                                           |
 | **Graphics Recipes & Assets** | Graphics frame/animation schema and resolution; image/audio/font paths are normalized, binary assets round-trip, and legacy `graphicsRef` paths remain unchanged.     |
-| **Standalone ZIP Export**     | Archive contains resolved scene plan, recipes, referenced assets, Excalibur runtime, and compiled snippets; missing resources and unsupported imports fail explicitly. |
+| **Standalone Build Output**   | Desktop output contains the resolved scene plan, recipes, referenced assets, Excalibur runtime, and compiled snippets; repeated builds replace only the selected scene folder, and invalid inputs fail explicitly. |
 | **Camera Stack & Play Mode**   | Declarative strategy ordering (`limitCameraBounds` clamped at end of stack); Play-mode mutations stay transient until _"Capture to Initial"_.                           |
 | **Snippet Hashing**            | Unchanged stub passes; external edit triggers drift warning with expected vs. actual hash.                                                                              |
 | **Script Editor**              | Linked/inherited snippet navigation; live diagnostics and drift state; saves synchronize snippet content and recipe hashes; failures preserve dirty state.                  |
@@ -399,6 +403,8 @@ excalibur-ide/
 │   ├── desktop/                     # Electron host
 │   │   ├── main/
 │   │   │   ├── index.ts
+│   │   │   ├── project-file-store.ts
+│   │   │   └── project-ipc.ts
 │   │   │   ├── watcher.ts
 │   │   │   └── updater.ts           # Stubbed until Phase 6
 │   │   └── preload/

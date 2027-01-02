@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { strFromU8, unzipSync } from 'fflate';
 import { createActorPreset, hashSnippetContent } from '@compfirst/core';
-import { MemoryFileSystemAdapter } from '@compfirst/adapters';
+import { MemoryFileSystemAdapter, type MemoryAdapterSeed } from '@compfirst/adapters';
 import { EditorStore } from '../../apps/editor/store/store.js';
-import { buildStandaloneZip } from '../../apps/editor/export/standalone-export.js';
+import { buildStandaloneZip, exportStandaloneBuild } from '../../apps/editor/export/standalone-export.js';
 
 const heroSnippet = `import { vec } from 'excalibur';
 export class HeroController {
@@ -13,8 +13,10 @@ export class HeroController {
 }
 `;
 
-async function createExportStore() {
-  const adapter = new MemoryFileSystemAdapter({
+async function createExportStore(
+  createAdapter: (seed: MemoryAdapterSeed) => MemoryFileSystemAdapter = seed => new MemoryFileSystemAdapter(seed),
+) {
+  const seed: MemoryAdapterSeed = {
     recipes: {
       'recipes/entities/hero.recipe.json': createActorPreset('entity:hero', {
         name: 'Hero',
@@ -89,7 +91,8 @@ async function createExportStore() {
       'assets/audio/hit.ogg': new Uint8Array([5, 6]),
       'assets/fonts/game.woff2': new Uint8Array([7, 8]),
     },
-  });
+  };
+  const adapter = createAdapter(seed);
   const store = new EditorStore({ adapter, projectName: 'phase-4b-test' });
   await store.loadFromAdapter();
   return { store, adapter };
@@ -143,6 +146,7 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
       graphicsRef: 'graphics:hero',
       snippetPath: 'snippets/hero_controller.snippet.ts',
     });
+
     expect(plan.graphics['graphics:hero']).toMatchObject({
       assetPath: 'assets/images/hero.png',
       animations: { idle: expect.any(Object) },
@@ -185,6 +189,41 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
     const registration = strFromU8(files[sceneSystemsPath!]!);
     expect(registration).toContain('scene.world.add(new CooldownSystem(scene.world, onDiagnostic))');
     expect(Object.values(files).some(content => strFromU8(content).includes('console.log("Update Running")'))).toBe(true);
+  });
+
+  it('writes desktop exports into the selected scene build folder', async () => {
+    const captured = { value: null as { sceneId: string; files: Record<string, Uint8Array> } | null };
+    const { store } = await createExportStore(seed => new class extends MemoryFileSystemAdapter {
+      constructor() {
+        super(seed);
+      }
+
+      async writeBuildOutput(sceneId: string, files: Record<string, Uint8Array>): Promise<string> {
+        captured.value = { sceneId, files };
+        return `build/${sceneId.slice('scene:'.length)}`;
+      }
+    }());
+    const runtimeBundle = new Uint8Array([21, 22, 23]);
+    const runtimeLicense = new Uint8Array([24, 25, 26]);
+
+    vi.stubGlobal('fetch', async (input: string) => {
+      const bytes = input.includes('LICENSE') ? runtimeLicense : runtimeBundle;
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => bytes.slice().buffer,
+      } as Response;
+    });
+    try {
+      await expect(exportStandaloneBuild(store, 'scene:start')).resolves.toBe('build/start');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(captured.value?.sceneId).toBe('scene:start');
+    expect(captured.value?.files['index.html']?.length).toBeGreaterThan(0);
+    expect(captured.value?.files['runtime/excalibur.min.js']).toEqual(runtimeBundle);
+    expect(captured.value?.files['runtime/LICENSE.md']).toEqual(runtimeLicense);
   });
 
   it('allows entities to bind graphics recipes or legacy image paths', async () => {

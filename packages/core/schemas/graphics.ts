@@ -159,6 +159,9 @@ export interface GraphicsAnimation {
   strategy: "Loop" | "End" | "Freeze" | "PingPong";
   flipH: boolean;
   flipV: boolean;
+  frameDurationsMs?: number[];
+  frameFlipH?: boolean[];
+  frameFlipV?: boolean[];
 }
 
 export interface Size {

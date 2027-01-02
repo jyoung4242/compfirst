@@ -1,5 +1,5 @@
 import { LitElement, css, html, nothing, svg } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import type { ColliderConfig, GraphicsRecipe, TransformConfig, Vec2 } from "@compfirst/core";
 import type { EditorStore } from "../../store/store.js";
 import { jumpToSnippetCommand } from "../../store/commands.js";
@@ -191,9 +191,63 @@ export class EntityComposer extends LitElement {
       font-size: 12px;
       color: #9aa4b8;
     }
+
+    .entity-create-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 4;
+      display: grid;
+      place-items: center;
+      background: #0009;
+    }
+
+    .entity-create-dialog {
+      width: min(340px, calc(100% - 32px));
+      padding: 18px;
+      background: #222338;
+      border: 1px solid #565775;
+      border-radius: 8px;
+      color: #e6eaf2;
+    }
+
+    .entity-create-dialog h2 {
+      margin: 0 0 12px;
+      font-size: 15px;
+    }
+
+    .entity-create-dialog label {
+      display: grid;
+      gap: 6px;
+      font-size: 12px;
+    }
+
+    .entity-create-dialog input {
+      min-width: 0;
+      padding: 7px;
+      border: 1px solid #565775;
+      border-radius: 4px;
+      background: #161725;
+      color: #e6eaf2;
+    }
+
+    .entity-create-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .entity-create-error {
+      margin: 10px 0 0;
+      color: #ff7878;
+      font-size: 12px;
+    }
   `;
 
   @property({ attribute: false }) store!: EditorStore;
+  @state() private creatingEntity = false;
+  @state() private newEntityName = "";
+  @state() private entityCreateError: string | null = null;
 
   private preview: ExcaliburEntityPreview | null = null;
   private resizeObserver: ResizeObserver | null = null;
@@ -307,18 +361,32 @@ export class EntityComposer extends LitElement {
   }
 
   private handleEntityCreate(): void {
-    const name = window.prompt("New entity name");
-    if (!name?.trim()) return;
+    this.newEntityName = "";
+    this.entityCreateError = null;
+    this.creatingEntity = true;
+  }
+
+  private handleEntityCreateSubmit(event: SubmitEvent): void {
+    event.preventDefault();
+    const name = this.newEntityName.trim();
+    if (!name) return;
+
     try {
       this.store.createEntity(name);
+      this.creatingEntity = false;
     } catch (error) {
-      this.store.setGuardrailMessage(`Could not create entity: ${error instanceof Error ? error.message : String(error)}`);
+      this.entityCreateError = error instanceof Error ? error.message : String(error);
     }
   }
 
   private activeGraphicsRecipe(): GraphicsRecipe | undefined {
     const ref = this.store?.getActiveEntityResolved()?.data["graphicsRef"];
     return typeof ref === "string" ? this.store.project.registry.getGraphics(ref) : undefined;
+  }
+
+  private activeGraphicsRef(): string {
+    const ref = this.store?.getActiveEntityResolved()?.data["graphicsRef"];
+    return typeof ref === "string" ? ref.trim() : "";
   }
 
   private needsPermission(recipe: GraphicsRecipe | undefined): boolean {
@@ -331,19 +399,32 @@ export class EntityComposer extends LitElement {
     this.requestUpdate();
   }
 
-  /** Rebuilds the graphic only when the recipe, its sheet or the permission changes. */
+  /** Rebuilds the graphic only when the binding, sheet or permission changes. */
   private syncGraphic(): void {
     const recipe = this.activeGraphicsRecipe();
     const sheet = recipe?.type === "animation" ? this.store.project.registry.getGraphics(recipe.sheetId) : undefined;
     const blocked = this.needsPermission(recipe);
-    const key = recipe ? JSON.stringify([recipe, sheet, blocked]) : "";
+    const binding = recipe ? { recipe, sheet } : this.activeGraphicsRef();
+    const key = binding ? JSON.stringify([binding, blocked]) : "";
     if (key === this.graphicKey) return;
 
     this.graphicKey = key;
     this.graphic = null;
     this.graphicError = null;
     this.preview?.setGraphic(null);
-    if (recipe && !blocked) void this.loadGraphic(recipe, key);
+    if (recipe && !blocked) {
+      void this.loadGraphic(recipe, key);
+    } else if (!recipe && binding && typeof binding === "string" && binding.startsWith("assets/")) {
+      const legacyRecipe = {
+        id: "graphics:legacy-preview",
+        kind: "graphics",
+        schemaVersion: 1,
+        type: "sprite",
+        name: "Legacy Preview",
+        assetPath: binding,
+      } as GraphicsRecipe;
+      void this.loadGraphic(legacyRecipe, key);
+    }
     this.requestUpdate();
   }
 
@@ -647,7 +728,7 @@ export class EntityComposer extends LitElement {
           `
         : html`<div class="empty">
             <span>Select an entity in the Object Tree, or</span>
-            <button class="snippet-badge" @click=${() => this.handleEntityCreate()}>New Entity</button>
+            <button class="snippet-badge" data-action="new-entity" @click=${() => this.handleEntityCreate()}>New Entity</button>
           </div>`}
 
       <div class="hud-top">
@@ -664,7 +745,9 @@ export class EntityComposer extends LitElement {
           ${recipe?.type === "canvas" && this.needsPermission(recipe)
             ? html`<button class="snippet-badge" @click=${() => this.runSnippet(recipe.snippet)}>Run canvas snippet</button>`
             : nothing}
-          ${entityState ? html`<button class="snippet-badge" @click=${() => this.handleEntityCreate()}>New Entity</button>` : nothing}
+          ${entityState
+            ? html`<button class="snippet-badge" data-action="new-entity" @click=${() => this.handleEntityCreate()}>New Entity</button>`
+            : nothing}
         </div>
 
         ${snippetRef
@@ -687,6 +770,45 @@ export class EntityComposer extends LitElement {
         Drag green handles: collider · yellow: rotate (Shift snaps 15°) · blue: scale (Shift uniform) · orange: anchor · Wheel: zoom ·
         Alt+drag: pan
       </div>
+      ${this.creatingEntity
+        ? html`
+            <div
+              class="entity-create-backdrop"
+              @click=${(event: Event) => {
+                if (event.target === event.currentTarget) this.creatingEntity = false;
+              }}
+            >
+              <form
+                class="entity-create-dialog"
+                data-testid="entity-create-dialog"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="entity-create-title"
+                @submit=${this.handleEntityCreateSubmit}
+              >
+                <h2 id="entity-create-title">New Entity</h2>
+                <label>
+                  Entity name
+                  <input
+                    data-testid="entity-create-name"
+                    required
+                    .value=${this.newEntityName}
+                    @input=${(event: Event) => {
+                      this.newEntityName = (event.target as HTMLInputElement).value;
+                    }}
+                  />
+                </label>
+                ${this.entityCreateError
+                  ? html`<p class="entity-create-error" role="alert">${this.entityCreateError}</p>`
+                  : nothing}
+                <div class="entity-create-actions">
+                  <button type="button" @click=${() => (this.creatingEntity = false)}>Cancel</button>
+                  <button type="submit">Create Entity</button>
+                </div>
+              </form>
+            </div>
+          `
+        : nothing}
     `;
   }
 }
