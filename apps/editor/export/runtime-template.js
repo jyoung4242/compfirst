@@ -115,14 +115,26 @@ function createGraphicResolver(allGraphics, imageSources, spriteSheets) {
     if (!sheet) return null;
     const animation = Object.entries(graphics.animations ?? {}).sort(([a], [b]) => a.localeCompare(b))[0]?.[1];
     if (playAnimation && animation) {
-      return ex.Animation.fromSpriteSheet(
-        sheet.sheet,
-        animation.frames,
-        animation.durationMs ?? animation.frameDurationMs,
-        (animation.strategy ? animation.strategy === "Loop" : animation.loop)
+      const frames = animation.frames.map((frameIndex, index) => {
+        const sprite = sheet.sheet
+          .getSprite(frameIndex % sheet.columns, Math.floor(frameIndex / sheet.columns))
+          .clone();
+        sprite.flipHorizontal = animation.frameFlipH?.[index] ?? false;
+        sprite.flipVertical = animation.frameFlipV?.[index] ?? false;
+        return {
+          graphic: sprite,
+          duration: animation.frameDurationsMs?.[index] ?? animation.durationMs ?? animation.frameDurationMs,
+        };
+      });
+      const strategy = animation.strategy
+        ? ex.AnimationStrategy[animation.strategy]
+        : animation.loop
           ? ex.AnimationStrategy.Loop
-          : ex.AnimationStrategy.Freeze,
-      );
+          : ex.AnimationStrategy.Freeze;
+      const graphic = new ex.Animation({ frames, strategy });
+      graphic.flipHorizontal = animation.flipH ?? false;
+      graphic.flipVertical = animation.flipV ?? false;
+      return graphic;
     }
     const index = ((frameIndex % sheet.count) + sheet.count) % sheet.count;
     return sheet.sheet.getSprite(index % sheet.columns, Math.floor(index / sheet.columns));

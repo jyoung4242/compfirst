@@ -107,7 +107,10 @@ export class EditorHeader extends LitElement {
   @property({ type: Boolean }) canUndo = false;
   @property({ type: Boolean }) canRedo = false;
   @property({ type: Boolean }) canExport = false;
+  @property({ type: Boolean }) buildToProject = false;
   @property({ type: Boolean }) exportBusy = false;
+  @property({ type: Boolean }) canRun = false;
+  @property({ type: Boolean }) runBusy = false;
 
   override render() {
     return html`
@@ -202,11 +205,22 @@ export class EditorHeader extends LitElement {
         </button>
         <button
           class="btn"
-          data-action="export"
-          ?disabled=${!this.canExport || this.exportBusy}
+          data-action="build"
+          ?disabled=${!this.canExport || this.exportBusy || this.runBusy}
           @click=${() => this.dispatchEvent(new CustomEvent("project-export", { bubbles: true, composed: true }))}
         >
-          ${this.exportBusy ? "Exporting…" : "Export ZIP"}
+          ${this.exportBusy
+            ? this.buildToProject ? "Building…" : "Exporting…"
+            : this.buildToProject ? "Build" : "Export ZIP"}
+        </button>
+        <button
+          class="btn"
+          data-action="run"
+          title="Build and run this scene in a separate window"
+          ?disabled=${!this.canExport || !this.canRun || this.exportBusy || this.runBusy}
+          @click=${() => this.dispatchEvent(new CustomEvent("project-run", { bubbles: true, composed: true }))}
+        >
+          ${this.runBusy ? "Running…" : "Run"}
         </button>
         <span class="update-slot" title="Auto-updater arrives in Phase 6">v0.0</span>
       </div>

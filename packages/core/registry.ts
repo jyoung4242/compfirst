@@ -7,6 +7,7 @@ import {
   validateRecipe,
   type ComponentDef,
   type CustomSystemRecipe,
+  EXCALIBUR_BUILT_IN_COMPONENTS,
   type EntityRecipe,
   type GraphicsRecipe,
   type Recipe,
@@ -272,6 +273,7 @@ export class RecipeRegistry {
     })) {
       for (const ref of refs) {
         const found = this.recipes.get(ref);
+        if (EXCALIBUR_BUILT_IN_COMPONENTS.some(component => component.id === ref)) continue;
         const namedMatches = found?.kind === "component"
           ? [found]
           : this.list("component").filter(item => item.name === ref);

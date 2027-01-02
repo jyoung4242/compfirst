@@ -5,13 +5,16 @@
   "packageManager": "pnpm@9.1.4",
   "scripts": {
     "dev:editor": "pnpm --filter @compfirst/editor dev",
+    "dev:desktop": "pnpm --filter @compfirst/desktop dev",
     "build:editor": "pnpm --filter @compfirst/editor build",
+    "build:desktop": "pnpm --filter @compfirst/desktop build",
     "test": "vitest run",
     "test:core": "vitest run --project core",
     "test:adapters": "vitest run --project adapters",
+    "test:desktop": "vitest run --project desktop",
     "test:shell": "vitest run --project shell",
     "test:watch": "vitest",
-    "typecheck": "tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/adapters/tsconfig.json --noEmit && tsc -p apps/editor/tsconfig.json --noEmit && tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p packages/core/tsconfig.json --noEmit && tsc -p packages/adapters/tsconfig.json --noEmit && tsc -p apps/editor/tsconfig.json --noEmit && tsc -p apps/desktop/tsconfig.json --noEmit && tsc -p tsconfig.json --noEmit"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -232,6 +232,7 @@ export class EditorStore {
   readonly telemetry: TelemetryController;
 
   private layoutState: EditorShellLayout;
+  private layoutPersistenceQueue: Promise<void> = Promise.resolve();
   private projectState: ProjectSlice;
   private diagnosticsState: DiagnosticsSlice;
   private sessionState: SessionSlice;
@@ -339,7 +340,14 @@ export class EditorStore {
     this.layoutState = cloneLayout(layout);
     this.emit("layout");
     if (persist && this.adapter) {
-      void this.adapter.writeLayout(this.layoutState);
+      const adapter = this.adapter;
+      const snapshot = cloneLayout(this.layoutState);
+      this.layoutPersistenceQueue = this.layoutPersistenceQueue
+        .then(() => adapter.writeLayout(snapshot))
+        .catch((error: unknown) => {
+          const detail = error instanceof Error ? error.message : String(error);
+          this.setGuardrailMessage(`Could not save workspace layout: ${detail}`);
+        });
     }
   }
 

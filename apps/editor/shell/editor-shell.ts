@@ -20,7 +20,7 @@ import {
 import { TAB_LABELS, clampDockWidth, getVisibleTabs, type DockId } from "../store/layout.js";
 
 import { EditorStore, type PlayModeState } from "../store/store.js";
-import { downloadStandaloneZip } from "../export/standalone-export.js";
+import { exportStandaloneBuild } from "../export/standalone-export.js";
 import { createDefaultInputMapConfig, type InputMapConfig } from "../modes/input-mapper/input-mapper.types.js";
 
 import type {
@@ -201,6 +201,7 @@ export class EditorShell extends LitElement {
   } | null = null;
 
   private exportBusy = false;
+  private runBusy = false;
   private inputMapConfig: InputMapConfig = createDefaultInputMapConfig();
 
   override connectedCallback(): void {
@@ -424,12 +425,38 @@ export class EditorShell extends LitElement {
     this.requestUpdate();
 
     try {
-      const fileName = await downloadStandaloneZip(this.store, sceneId);
-      this.store.setGuardrailMessage(`Exported ${fileName}.`);
+      const outputPath = await exportStandaloneBuild(this.store, sceneId);
+      this.store.setGuardrailMessage(`Exported to ${outputPath}.`);
     } catch (error) {
       this.store.setGuardrailMessage(`Export failed: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       this.exportBusy = false;
+      this.requestUpdate();
+    }
+  }
+
+  private async handleRun(): Promise<void> {
+    const sceneId = this.store.project.activeSceneId;
+    const adapter = this.store.adapter;
+    if (!sceneId) {
+      this.store.setGuardrailMessage("Run failed: select a scene first.");
+      return;
+    }
+    if (!adapter?.runScene) {
+      this.store.setGuardrailMessage("Run is available in the Electron desktop app.");
+      return;
+    }
+
+    this.runBusy = true;
+    this.requestUpdate();
+    try {
+      const outputPath = await exportStandaloneBuild(this.store, sceneId);
+      await adapter.runScene(sceneId);
+      this.store.setGuardrailMessage(`Running ${outputPath}. Close the game window to stop.`);
+    } catch (error) {
+      this.store.setGuardrailMessage(`Run failed: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.runBusy = false;
       this.requestUpdate();
     }
   }
@@ -670,11 +697,15 @@ export class EditorShell extends LitElement {
         .canUndo=${this.store.canUndo}
         .canRedo=${this.store.canRedo}
         .canExport=${this.store.project.activeSceneId !== null}
+        .buildToProject=${Boolean(this.store.adapter?.writeBuildOutput)}
         .exportBusy=${this.exportBusy}
+        .canRun=${Boolean(this.store.adapter?.runScene)}
+        .runBusy=${this.runBusy}
         @play-mode-change=${this.handlePlayModeChange}
         @play-mode-reset=${this.handlePlayModeReset}
         @project-save=${this.handleSave}
         @project-export=${this.handleExport}
+        @project-run=${this.handleRun}
         @editor-undo=${() => undoCommand(this.store)}
         @editor-redo=${() => redoCommand(this.store)}
         .scenes=${this.store.project.registry.list("scene")}

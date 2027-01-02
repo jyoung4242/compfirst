@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MemoryFileSystemAdapter } from "@compfirst/adapters";
+import { EXCALIBUR_BUILT_IN_COMPONENTS } from "@compfirst/core";
 import { EditorStore } from "../../apps/editor/store/store.js";
 import "../../apps/editor/modes/systems/system-composer.js";
 
@@ -70,6 +71,17 @@ describe("custom system store integration", () => {
     document.body.appendChild(composer);
     await composer.updateComplete;
     expect(composer.shadowRoot?.querySelector('[data-system-property="rate"]')).not.toBeNull();
+    for (const component of EXCALIBUR_BUILT_IN_COMPONENTS) {
+      expect(composer.shadowRoot?.querySelector(`[data-query-component="${component.id}"]`)).not.toBeNull();
+    }
+
+    const transform = composer.shadowRoot?.querySelector<HTMLInputElement>(
+      '[data-query-component="excalibur:TransformComponent"]',
+    );
+    expect(transform).not.toBeNull();
+    transform!.click();
+    await composer.updateComplete;
+    expect(store.getSystemRaw(systemId)?.query.all).toContain("excalibur:TransformComponent");
 
     const addButton = Array.from(composer.shadowRoot!.querySelectorAll("button")).find(button => button.textContent?.includes("Add property"));
     addButton?.click();

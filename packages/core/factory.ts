@@ -310,6 +310,29 @@ export function buildScenePlan(
         };
       }
       if (Object.keys(animations).length > 0) graphics[graphicsId]!.animations = animations;
+    } else if (data.type === 'animation') {
+      const sheet = resolveGraphicsRecipe(registry, data.sheetId).data as unknown as GraphicsRecipe;
+      if (sheet.type !== 'spritesheet') continue;
+      graphics[graphicsId] = {
+        id: graphicsId,
+        assetPath: sheet.assetPath,
+        frameWidth: sheet.grid.spriteWidth,
+        frameHeight: sheet.grid.spriteHeight,
+        margin: sheet.spacing.originOffset.x,
+        spacing: sheet.spacing.margin.x,
+        animations: {
+          [graphicsId]: {
+            frames: data.frames.map(frame => frame.frameIndex),
+            durationMs: data.frames[0]?.durationMs ?? 100,
+            strategy: data.strategy,
+            flipH: data.flipH,
+            flipV: data.flipV,
+            frameDurationsMs: data.frames.map(frame => frame.durationMs),
+            frameFlipH: data.frames.map(frame => frame.flipH),
+            frameFlipV: data.frames.map(frame => frame.flipV),
+          },
+        },
+      };
     }
   }
   if (Object.keys(graphics).length > 0) plan.graphics = graphics;

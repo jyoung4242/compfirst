@@ -1,6 +1,17 @@
 import { z } from "zod";
 import { createRecipeIdSchema, RecipeBaseSchema, Vec2Schema } from "./base.js";
 
+export const EXCALIBUR_BUILT_IN_COMPONENTS = [
+  { id: "excalibur:TransformComponent", name: "TransformComponent" },
+  { id: "excalibur:MotionComponent", name: "MotionComponent" },
+  { id: "excalibur:GraphicsComponent", name: "GraphicsComponent" },
+  { id: "excalibur:ColliderComponent", name: "ColliderComponent" },
+  { id: "excalibur:BodyComponent", name: "BodyComponent" },
+  { id: "excalibur:ActionsComponent", name: "ActionsComponent" },
+  { id: "excalibur:PointerComponent", name: "PointerComponent" },
+  { id: "excalibur:PauseComponent", name: "PauseComponent" },
+] as const;
+
 export const SystemPropertyFieldSchema = z.object({
   key: z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$]*$/, "Property key must be a TypeScript identifier."),
   label: z.string().min(1),

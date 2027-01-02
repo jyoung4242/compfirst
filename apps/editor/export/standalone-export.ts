@@ -257,12 +257,12 @@ async function fetchRuntimeFile(path: string, label: string): Promise<Uint8Array
   return new Uint8Array(await response.arrayBuffer());
 }
 
-export async function buildStandaloneZip(
+export async function buildStandaloneFiles(
   store: EditorStore,
   sceneId: string,
   runtimeBundle: Uint8Array,
   runtimeLicense: Uint8Array,
-): Promise<Uint8Array> {
+): Promise<Record<string, Uint8Array>> {
   if (!store.project.registry.getScene(sceneId)) {
     throw new Error(`Cannot export: scene "${sceneId}" is not loaded.`);
   }
@@ -339,7 +339,42 @@ export async function buildStandaloneZip(
       ),
   );
 
+  return files;
+}
+
+export async function buildStandaloneZip(
+  store: EditorStore,
+  sceneId: string,
+  runtimeBundle: Uint8Array,
+  runtimeLicense: Uint8Array,
+): Promise<Uint8Array> {
+  const files = await buildStandaloneFiles(store, sceneId, runtimeBundle, runtimeLicense);
   return zipSync(files, { level: 6 });
+}
+
+function downloadArchive(archive: Uint8Array, sceneId: string): string {
+  const buffer = new Uint8Array(archive.byteLength);
+  buffer.set(archive);
+
+  const url = URL.createObjectURL(new Blob([buffer.buffer], { type: "application/zip" }));
+  const anchor = document.createElement("a");
+  anchor.download = `${sceneId.replace(/^scene:/, "")}-standalone.zip`;
+  anchor.href = url;
+  anchor.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  return anchor.download;
+}
+
+export async function exportStandaloneBuild(store: EditorStore, sceneId: string): Promise<string> {
+  const [runtimeBundle, runtimeLicense] = await Promise.all([
+    fetchRuntimeFile("/runtime/excalibur.min.js", "the Excalibur runtime bundle"),
+    fetchRuntimeFile("/runtime/LICENSE.md", "the Excalibur runtime license"),
+  ]);
+  const files = await buildStandaloneFiles(store, sceneId, runtimeBundle, runtimeLicense);
+  if (store.adapter?.writeBuildOutput) {
+    return store.adapter.writeBuildOutput(sceneId, files);
+  }
+  return downloadArchive(zipSync(files, { level: 6 }), sceneId);
 }
 
 export async function downloadStandaloneZip(store: EditorStore, sceneId: string): Promise<string> {
@@ -348,15 +383,5 @@ export async function downloadStandaloneZip(store: EditorStore, sceneId: string)
     fetchRuntimeFile("/runtime/LICENSE.md", "the Excalibur runtime license"),
   ]);
   const archive = await buildStandaloneZip(store, sceneId, runtimeBundle, runtimeLicense);
-  const buffer = new Uint8Array(archive.byteLength);
-  buffer.set(archive);
-
-  const url = URL.createObjectURL(new Blob([buffer.buffer], { type: "application/zip" }));
-  const anchor = document.createElement("a");
-  const sceneName = sceneId.replace(/^scene:/, "");
-  anchor.href = url;
-  anchor.download = `${sceneName}-standalone.zip`;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-  return anchor.download;
+  return downloadArchive(archive, sceneId);
 }

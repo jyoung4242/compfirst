@@ -118,6 +118,58 @@ describe('factory.ts hydration parity & leak prevention', () => {
     });
   });
 
+  it('hydrates an assigned animation with its spritesheet and per-frame settings', () => {
+    const registry = makePopulatedRegistry();
+    registry.register({
+      schemaVersion: 1,
+      id: 'graphics:hero_sheet',
+      kind: 'graphics',
+      type: 'spritesheet',
+      assetPath: 'assets/images/hero.png',
+      grid: { rows: 1, columns: 3, spriteWidth: 16, spriteHeight: 16 },
+      spacing: { originOffset: { x: 0, y: 0 }, margin: { x: 0, y: 0 } },
+    });
+    registry.register({
+      schemaVersion: 1,
+      id: 'graphics:hero_run',
+      kind: 'graphics',
+      type: 'animation',
+      sheetId: 'graphics:hero_sheet',
+      frames: [
+        { frameIndex: 0, durationMs: 80, flipH: false, flipV: false },
+        { frameIndex: 2, durationMs: 120, flipH: true, flipV: false },
+      ],
+      strategy: 'Loop',
+      flipH: false,
+      flipV: false,
+    });
+    registry.register({
+      ...registry.getEntity('entity:hero')!,
+      graphicsRef: 'graphics:hero_run',
+    }, { allowOverwrite: true });
+    registry.register(makeScene('scene:animated', {
+      slots: {
+        hero: { id: 'hero', entityRef: 'entity:hero', layer: 'actors' },
+      },
+    }));
+
+    const plan = buildScenePlan(registry, 'scene:animated', 'runtime-export');
+
+    expect(plan.entities[0]?.graphicsRef).toBe('graphics:hero_run');
+    expect(plan.graphics?.['graphics:hero_run']).toMatchObject({
+      assetPath: 'assets/images/hero.png',
+      frameWidth: 16,
+      frameHeight: 16,
+      animations: {
+        'graphics:hero_run': {
+          frames: [0, 2],
+          frameDurationsMs: [80, 120],
+          frameFlipH: [false, true],
+        },
+      },
+    });
+  });
+
   it('hydrates tilemaps before entities in deterministic order via RuntimeSceneBuilder', () => {
     const registry = makePopulatedRegistry();
     registry.register(

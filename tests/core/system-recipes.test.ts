@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as ts from "typescript";
 import {
   CustomSystemRecipeSchema,
+  EXCALIBUR_BUILT_IN_COMPONENTS,
   RecipeRegistry,
   generateSystemCode,
   generateSystemHookSnippet,
@@ -68,6 +69,30 @@ describe("custom system recipes", () => {
     const emptyResult = registry.register({ ...system, id: "system:empty", name: "EmptySystem", query: { all: [] } });
     expect(emptyResult.ok).toBe(true);
     expect(registry.validateAll().some(item => item.code === "SYSTEM_QUERY_EMPTY" && item.recipeId === "system:empty")).toBe(true);
+  });
+
+  it("accepts built-in query components and imports them from Excalibur", () => {
+    const builtInIds = EXCALIBUR_BUILT_IN_COMPONENTS.map(component => component.id);
+    const registry = new RecipeRegistry();
+    registry.register({ ...system, query: { all: builtInIds } });
+    expect(registry.validateAll().some(item => item.code === "SYSTEM_QUERY_MISSING_COMPONENT")).toBe(false);
+
+    const source = generateSystemCode({
+      ...system,
+      query: { all: builtInIds },
+      hooks: [],
+    }, {
+      components: [],
+      snippetModules: {},
+      snippetSources: {},
+      snippetDiagnostics: {},
+    });
+    for (const component of EXCALIBUR_BUILT_IN_COMPONENTS) {
+      expect(source).toContain(`${component.name} as Component`);
+    }
+    expect(source).toContain("all: [Component");
+    expect(source).not.toContain("../snippets/");
+    expect(EXCALIBUR_BUILT_IN_COMPONENTS).toHaveLength(8);
   });
 
   it("resolves enabled snippets and retains disabled hook bindings without requiring their code", () => {

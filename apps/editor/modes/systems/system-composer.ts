@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { CustomSystemRecipe, SystemHook, SystemPropertyField } from "@compfirst/core";
+import { EXCALIBUR_BUILT_IN_COMPONENTS } from "@compfirst/core";
 import type { EditorStore } from "../../store/store.js";
 import { jumpToSnippetCommand } from "../../store/commands.js";
 
@@ -160,7 +161,7 @@ export class SystemComposer extends LitElement {
     }));
   }
 
-  private renderQuery(group: "all" | "any" | "none", components: Array<{ id: string; name?: string | undefined }>) {
+  private renderQuery(group: "all" | "any" | "none", components: Array<{ id: string; name: string; source: "Excalibur" | "Custom" }>) {
     const recipe = this.recipe!;
     const selected = recipe.query[group] ?? [];
     return html`
@@ -169,11 +170,11 @@ export class SystemComposer extends LitElement {
         <div class="check-list">
           ${components.length ? components.map(component => html`
             <label class="check">
-              <input type="checkbox" .checked=${selected.includes(component.id)}
+              <input type="checkbox" data-query-component=${component.id} .checked=${selected.includes(component.id)}
                 @change=${(event: Event) => this.toggleQuery(group, component.id, (event.target as HTMLInputElement).checked)}>
-              ${component.name ?? component.id}
+              ${component.name} <span class="muted">${component.source}</span>
             </label>
-          `) : html`<span class="muted">Create Component recipes to build a query.</span>`}
+          `) : html`<span class="muted">No components available.</span>`}
         </div>
       </div>
     `;
@@ -284,7 +285,12 @@ export class SystemComposer extends LitElement {
     if (!recipe) {
       return html`<div class="editor"><div class="empty"><p>No custom systems yet.</p><button @click=${this.createSystem}>Create System</button></div></div>`;
     }
-    const components = this.store.project.registry.list("component").filter(item => item.kind === "component");
+    const components = [
+      ...EXCALIBUR_BUILT_IN_COMPONENTS.map(component => ({ ...component, source: "Excalibur" as const })),
+      ...this.store.project.registry.list("component")
+        .filter(item => item.kind === "component")
+        .map(component => ({ id: component.id, name: component.name ?? component.id, source: "Custom" as const })),
+    ].sort((a, b) => a.source.localeCompare(b.source) || a.name.localeCompare(b.name));
     const scenes = this.store.project.registry.list("scene");
     return html`
       <div class="editor">

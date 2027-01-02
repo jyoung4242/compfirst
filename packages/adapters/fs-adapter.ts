@@ -143,6 +143,8 @@ export interface FileSystemAdapter {
   inspectSnippet(ref: SnippetRef, recipeId?: string): Promise<SnippetInspectResult>;
   readTypeOverlays(): Promise<Record<string, string>>;
   syncTypes(overlays: Record<string, string>): Promise<TypesSyncResult>;
+  writeBuildOutput?(sceneId: string, files: Record<string, Uint8Array>): Promise<string>;
+  runScene?(sceneId: string): Promise<void>;
 
   checkForUpdates(): Promise<UpdaterStatus>;
   downloadUpdate(): Promise<UpdaterActionResult>;
@@ -154,6 +156,16 @@ export const ENGINE_CONFIG_FILE_PATH = ".excalibur/engine.json";
 export const TYPES_DIR_PREFIX = ".excalibur/types/";
 export const RECIPES_DIR_PREFIX = "recipes/";
 export const ASSETS_DIR_PREFIX = "assets/";
+
+export function getStandaloneBuildPath(sceneId: string): string {
+  const prefix = "scene:";
+  if (!sceneId.startsWith(prefix)) throw new Error(`Invalid scene id "${sceneId}".`);
+  const name = sceneId.slice(prefix.length);
+  if (!/^[A-Za-z0-9_.-]+$/.test(name) || name === "." || name === "..") {
+    throw new Error(`Scene id "${sceneId}" cannot be used as a build folder name.`);
+  }
+  return `build/${name}`;
+}
 
 /**
  * Normalizes Windows/POSIX separators into clean project-relative POSIX paths

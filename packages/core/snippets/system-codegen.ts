@@ -1,4 +1,9 @@
-import type { ComponentRecipe, CustomSystemRecipe, SystemHook } from "../schemas/index.js";
+import {
+  EXCALIBUR_BUILT_IN_COMPONENTS,
+  type ComponentRecipe,
+  type CustomSystemRecipe,
+  type SystemHook,
+} from "../schemas/index.js";
 
 const HOOK_METHODS: Record<SystemHook, string> = {
   initialize: "onInitialize",
@@ -66,7 +71,17 @@ function quote(value: string): string {
   return JSON.stringify(value);
 }
 
-function componentReference(ref: string, components: readonly ComponentRecipe[]): ComponentRecipe {
+interface ResolvedQueryComponent {
+  id: string;
+  recipe?: ComponentRecipe;
+  builtIn?: string;
+}
+
+function componentReference(ref: string, components: readonly ComponentRecipe[]): ResolvedQueryComponent {
+  const builtIn = EXCALIBUR_BUILT_IN_COMPONENTS.find(component => component.id === ref);
+  if (builtIn) {
+    return { id: builtIn.id, builtIn: builtIn.name };
+  }
   const found = components.find(component => component.id === ref || component.name === ref);
   if (!found) throw new Error(`System query references missing component "${ref}".`);
   if (!found.snippetRef?.className) {
@@ -75,7 +90,7 @@ function componentReference(ref: string, components: readonly ComponentRecipe[])
   if (!isIdentifier(found.snippetRef.className)) {
     throw new Error(`Component "${found.id}" has an invalid snippet class name.`);
   }
-  return found;
+  return { id: found.id, recipe: found };
 }
 
 export function generateSystemCode(recipe: CustomSystemRecipe, options: SystemCodegenOptions): string {
@@ -87,14 +102,17 @@ export function generateSystemCode(recipe: CustomSystemRecipe, options: SystemCo
   const uniqueComponents = [...new Map(referenced.map(component => [component.id, component])).values()]
     .sort((a, b) => a.id.localeCompare(b.id));
   const componentLocals = new Map(uniqueComponents.map((component, index) => [component.id, `Component${index}`]));
+  const builtInImports = uniqueComponents
+    .filter((component): component is ResolvedQueryComponent & { builtIn: string } => component.builtIn !== undefined)
+    .map(component => `${component.builtIn} as ${componentLocals.get(component.id)!}`);
   const imports = [
-    `import { System, SystemType, type Entity, type Scene, type World } from "excalibur";`,
-    ...uniqueComponents.map(component => {
+    `import { System, SystemType, type Entity, type Scene, type World${builtInImports.length ? `, ${builtInImports.join(", ")}` : ""} } from "excalibur";`,
+    ...uniqueComponents.filter(component => component.recipe).map(component => {
       const local = componentLocals.get(component.id)!;
-      const path = component.snippetRef!.path;
+      const path = component.recipe!.snippetRef!.path;
       const module = options.snippetModules[path];
       if (!module) throw new Error(`No module path was supplied for component snippet "${path}".`);
-      return `import { ${component.snippetRef!.className} as ${local} } from ${quote(module)};`;
+      return `import { ${component.recipe!.snippetRef!.className} as ${local} } from ${quote(module)};`;
     }),
   ];
 
