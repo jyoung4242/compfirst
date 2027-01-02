@@ -2,26 +2,86 @@
   "name": "@compfirst/desktop",
   "version": "0.0.0",
   "private": true,
+  "description": "Composition-first Excalibur game editor",
+  "author": "Justin Young",
   "type": "module",
   "main": "dist/main.mjs",
   "scripts": {
-    "build:host": "esbuild main/index.ts --bundle --platform=node --format=esm --external:electron --external:vite --outfile=dist/main.mjs && esbuild preload/index.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs",
+    "build:host": "esbuild main/index.ts --bundle --platform=node --format=esm --external:electron --external:electron-updater --external:chokidar --external:vite --outfile=dist/main.mjs && esbuild preload/index.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist/preload.cjs",
     "build": "pnpm --filter @compfirst/editor build && pnpm build:host",
     "dev": "pnpm build:host && concurrently -k -s first \"pnpm dev:renderer\" \"pnpm dev:electron\"",
     "dev:renderer": "pnpm --filter @compfirst/editor exec vite --host 127.0.0.1 --strictPort",
     "dev:electron": "wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .",
+    "package:win": "pnpm build && electron-builder --win nsis",
+    "package:mac": "pnpm build && electron-builder --mac dmg zip",
+    "package:linux": "pnpm build && electron-builder --linux appimage",
+    "package:all": "pnpm build && electron-builder --win nsis --mac dmg zip --linux appimage",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
     "@compfirst/adapters": "workspace:*",
-    "@compfirst/core": "workspace:*"
+    "@compfirst/core": "workspace:*",
+    "chokidar": "^6.0.1",
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
     "electron": "^45.8.3",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "vite": "^6.2.0",
     "wait-on": "^9.5.1"
+  },
+  "build": {
+    "appId": "com.compfirst.desktop",
+    "productName": "CompFirst",
+    "asar": true,
+    "directories": {
+      "output": "release-v2"
+    },
+    "files": [
+      "dist/**/*",
+      "../editor/dist/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../editor/dist",
+        "to": "editor/dist"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "jyoung4242",
+        "repo": "compfirst"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "artifactName": "CompFirst-${version}-win-${arch}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "CompFirst-${version}-mac-${arch}.${ext}",
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "artifactName": "CompFirst-${version}-linux-${arch}.${ext}",
+      "category": "Development"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
   }
 }

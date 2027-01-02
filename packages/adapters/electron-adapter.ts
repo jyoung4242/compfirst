@@ -27,6 +27,7 @@ import {
  * The host exposes this bridge through Electron's isolated preload context.
  */
 export interface ElectronPreloadBridge {
+  onProjectChanged?(listener: (change: { path: string; event: 'add' | 'change' | 'unlink' }) => void): () => void;
   invoke(channel: 'project:getName'): Promise<string>;
   invoke(channel: 'project:readLayout'): Promise<unknown>;
   invoke(channel: 'project:writeLayout', layout: EditorShellLayout): Promise<void>;

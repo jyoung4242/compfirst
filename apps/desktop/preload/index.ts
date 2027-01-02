@@ -33,6 +33,11 @@ const bridge: ElectronPreloadBridge = {
     }
     return ipcRenderer.invoke(channel, ...args);
   }) as ElectronPreloadBridge['invoke'],
+  onProjectChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, change: { path: string; event: 'add' | 'change' | 'unlink' }) => listener(change);
+    ipcRenderer.on('project:externalChanged', handler);
+    return () => ipcRenderer.removeListener('project:externalChanged', handler);
+  },
 };
 
 contextBridge.exposeInMainWorld('compfirst', bridge);

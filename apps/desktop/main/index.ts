@@ -1,9 +1,11 @@
 import { app, BrowserWindow, dialog } from 'electron';
-import { dirname, join } from 'node:path';
+import { watch, type FSWatcher } from 'chokidar';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ViteDevServer } from 'vite';
 import { ProjectFileStore } from './project-file-store.js';
 import { registerProjectIpcHandlers } from './project-ipc.js';
+import { DesktopUpdater } from './updater.js';
 
 const developmentUrl = process.env.VITE_DEV_SERVER_URL;
 const desktopDirectory = dirname(fileURLToPath(import.meta.url));
@@ -11,6 +13,38 @@ let projectStore: ProjectFileStore | null = null;
 let mainWindow: BrowserWindow | null = null;
 let runningGameWindow: BrowserWindow | null = null;
 let runningViteServer: ViteDevServer | null = null;
+let projectWatcher: FSWatcher | null = null;
+const desktopUpdater = new DesktopUpdater();
+
+function startProjectWatcher(root: string): void {
+  projectWatcher?.close().catch((error: unknown) => {
+    console.error('Failed to stop the previous project watcher.', error);
+  });
+  projectWatcher = watch(root, {
+    ignoreInitial: true,
+    awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 25 },
+    ignored: (path) => {
+      const relativePath = relative(root, path).replace(/\\/g, '/');
+      return relativePath === 'build'
+        || relativePath.startsWith('build/')
+        || relativePath === 'node_modules'
+        || relativePath.startsWith('node_modules/')
+        || relativePath === '.git'
+        || relativePath.startsWith('.git/');
+    },
+  });
+
+  const notify = (event: 'add' | 'change' | 'unlink', path: string): void => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const relativePath = relative(root, path).replace(/\\/g, '/');
+    if (!relativePath || relativePath.startsWith('../') || relativePath === '..') return;
+    mainWindow.webContents.send('project:externalChanged', { path: relativePath, event });
+  };
+
+  projectWatcher.on('add', (path) => notify('add', path));
+  projectWatcher.on('change', (path) => notify('change', path));
+  projectWatcher.on('unlink', (path) => notify('unlink', path));
+}
 
 async function chooseProject(): Promise<ProjectFileStore | null> {
   while (true) {
@@ -68,7 +102,9 @@ function createWindow(): void {
 
   const loadPromise = developmentUrl
     ? window.loadURL(developmentUrl)
-    : window.loadFile(join(desktopDirectory, '../../editor/dist/index.html'));
+    : app.isPackaged
+      ? window.loadFile(join(process.resourcesPath, 'editor/dist/index.html'))
+      : window.loadFile(join(desktopDirectory, '../../editor/dist/index.html'));
   void loadPromise.then(() => {
     if (!window.isDestroyed()) window.show();
   }).catch((error: unknown) => {
@@ -167,8 +203,11 @@ void app.whenReady().then(async () => {
     projectStore,
     (sender) => sender === mainWindow?.webContents,
     runProjectScene,
+    desktopUpdater,
   );
   createWindow();
+  const projectRoot = projectStore.getProjectRoot();
+  if (projectRoot) startProjectWatcher(projectRoot);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0 && projectStore) createWindow();
@@ -179,5 +218,10 @@ void app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (projectWatcher) {
+    void projectWatcher.close().catch((error: unknown) => {
+      console.error('Failed to stop the project watcher.', error);
+    });
+  }
   if (process.platform !== 'darwin') app.quit();
 });

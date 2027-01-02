@@ -18,6 +18,20 @@ async function startEditor(): Promise<void> {
   if (!shell) throw new Error('Editor shell element is missing.');
   shell.store = store;
   await store.loadFromAdapter();
+
+  bridge?.onProjectChanged?.(async (change) => {
+    if (store.hasDirtyChanges) {
+      store.setGuardrailMessage(`External change detected at "${change.path}"; save or reload before continuing.`);
+      return;
+    }
+    try {
+      await store.loadFromAdapter();
+      store.setGuardrailMessage(`Reloaded project change: ${change.path}`);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      store.setGuardrailMessage(`Could not reload external change "${change.path}": ${detail}`);
+    }
+  });
 }
 
 void startEditor().catch((error: unknown) => {

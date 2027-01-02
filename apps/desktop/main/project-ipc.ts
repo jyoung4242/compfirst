@@ -1,5 +1,6 @@
 import { ipcMain, type WebContents } from 'electron';
 import { ProjectFileStore } from './project-file-store.js';
+import type { DesktopUpdater } from './updater.js';
 
 type IpcHandler = (...args: unknown[]) => unknown;
 
@@ -7,6 +8,7 @@ export function registerProjectIpcHandlers(
   store: ProjectFileStore,
   isTrustedSender: (sender: WebContents) => boolean,
   runScene: (sceneId: unknown) => Promise<void>,
+  updater: DesktopUpdater,
 ): void {
   const handle = (channel: string, handler: IpcHandler): void => {
     ipcMain.handle(channel, async (event, ...args: unknown[]) => {
@@ -39,7 +41,7 @@ export function registerProjectIpcHandlers(
   handle('types:sync', (overlays) => store.syncTypes(overlays));
   handle('export:writeBuildOutput', (sceneId, files) => store.writeBuildOutput(sceneId, files));
   handle('runtime:runScene', (sceneId) => runScene(sceneId));
-  handle('updater:check', () => store.checkForUpdates());
-  handle('updater:download', () => store.downloadUpdate());
-  handle('updater:install', () => store.installUpdate());
+  handle('updater:check', () => updater.check());
+  handle('updater:download', () => updater.download());
+  handle('updater:install', () => Promise.resolve(updater.install()));
 }

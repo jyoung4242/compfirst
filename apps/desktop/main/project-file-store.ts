@@ -89,6 +89,10 @@ export class ProjectFileStore {
     return manifest.name;
   }
 
+  getProjectRoot(): string | null {
+    return this.projectRoot;
+  }
+
   async createProject(rawRoot: string): Promise<string> {
     const root = await this.resolveDirectory(rawRoot);
     const entries = await readdir(root);

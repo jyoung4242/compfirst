@@ -305,6 +305,13 @@ export class EditorStore {
     return this.diagnosticsState;
   }
 
+  get hasDirtyChanges(): boolean {
+    return this.projectState.dirtyEngineConfig
+      || this.projectState.dirtyRecipeIds.length > 0
+      || this.projectState.deletedRecipePaths.length > 0
+      || this.projectState.dirtySnippetPaths.length > 0;
+  }
+
   get session(): SessionSlice {
     return this.sessionState;
   }
