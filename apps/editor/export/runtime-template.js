@@ -6,30 +6,41 @@ const snippetModules = {
   /* COMPFIRST_SNIPPET_MAP */
 };
 
+function normalizeProjectPath(rawPath) {
+  const resolved = [];
+  for (const segment of rawPath.replace(/\\/g, "/").trim().split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (resolved.length === 0) throw new Error(`Path "${rawPath}" escapes project root.`);
+      resolved.pop();
+      continue;
+    }
+    resolved.push(segment);
+  }
+  return resolved.join("/");
+}
+
 async function fetchJson(url, label) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Could not load ${label}: ${response.status}`);
   return response.json();
 }
 
-function collectSourcePaths(plans, allGraphics, allEntities, allTilemaps) {
+function collectSourcePaths(plans) {
   const sourcePaths = new Set();
-  for (const graphics of Object.values(allGraphics)) {
-    if (graphics.assetPath) sourcePaths.add(graphics.assetPath);
-  }
-  for (const entity of allEntities) {
-    if (entity.graphicsRef && !entity.graphicsRef.startsWith("graphics:")) {
-      sourcePaths.add(entity.graphicsRef);
-    }
-  }
-  for (const tilemap of allTilemaps) {
-    if (tilemap.graphicsRef && !tilemap.graphicsRef.startsWith("graphics:")) {
-      sourcePaths.add(tilemap.graphicsRef);
-    }
-  }
   for (const plan of plans) {
     for (const graphics of Object.values(plan.graphics ?? {})) {
-      if (graphics.assetPath) sourcePaths.add(graphics.assetPath);
+      if (graphics.assetPath) sourcePaths.add(normalizeProjectPath(graphics.assetPath));
+    }
+    for (const entity of plan.entities) {
+      if (entity.graphicsRef && !entity.graphicsRef.startsWith("graphics:")) {
+        sourcePaths.add(normalizeProjectPath(entity.graphicsRef));
+      }
+    }
+    for (const tilemap of plan.tilemaps) {
+      if (tilemap.graphicsRef && !tilemap.graphicsRef.startsWith("graphics:")) {
+        sourcePaths.add(normalizeProjectPath(tilemap.graphicsRef));
+      }
     }
   }
   return sourcePaths;
@@ -38,9 +49,9 @@ function collectSourcePaths(plans, allGraphics, allEntities, allTilemaps) {
 async function loadImageSources(sourcePaths) {
   const imageSources = new Map();
   for (const path of sourcePaths) {
-    const source = new ex.ImageSource(`./${path}`);
+    const source = new ex.ImageSource(`./${normalizeProjectPath(path)}`);
     await source.load();
-    imageSources.set(path, source);
+    imageSources.set(normalizeProjectPath(path), source);
   }
   return imageSources;
 }
@@ -48,7 +59,7 @@ async function loadImageSources(sourcePaths) {
 function buildSpriteSheets(allGraphics, imageSources) {
   const spriteSheets = new Map();
   for (const [id, graphics] of Object.entries(allGraphics)) {
-    const image = imageSources.get(graphics.assetPath);
+    const image = imageSources.get(normalizeProjectPath(graphics.assetPath));
     if (!image) throw new Error(`Graphics recipe "${id}" references a missing image.`);
     const columns = Math.max(
       1,
@@ -88,7 +99,7 @@ function computeFallbackBounds(allTilemaps) {
 function createGraphicResolver(allGraphics, imageSources, spriteSheets) {
   return (reference, frameIndex = 0, playAnimation = false) => {
     const graphics = allGraphics[reference];
-    if (!graphics) return imageSources.get(reference)?.toSprite() ?? null;
+    if (!graphics) return imageSources.get(normalizeProjectPath(reference))?.toSprite() ?? null;
     const sheet = spriteSheets.get(reference);
     if (!sheet) return null;
     const animation = Object.entries(graphics.animations ?? {}).sort(([a], [b]) => a.localeCompare(b))[0]?.[1];
@@ -176,7 +187,7 @@ function buildScene(plan, fallbackBounds, getGraphic, engineRef) {
       );
     }
 
-    const snippetModule = entity.snippetPath ? snippetModules[entity.snippetPath] : null;
+    const snippetModule = entity.snippetPath ? snippetModules[normalizeProjectPath(entity.snippetPath)] : null;
     const Controller = snippetModule?.[entity.snippetClassName];
     if (typeof Controller === "function") {
       const controller = new Controller();
@@ -188,7 +199,7 @@ function buildScene(plan, fallbackBounds, getGraphic, engineRef) {
     }
 
     for (const [componentName, componentSnippet] of Object.entries(entity.componentSnippets ?? {})) {
-      const componentModule = snippetModules[componentSnippet.path];
+      const componentModule = snippetModules[normalizeProjectPath(componentSnippet.path)];
       const ComponentClass = componentModule?.[componentSnippet.className];
       if (typeof ComponentClass === "function") {
         const component = new ComponentClass();
@@ -208,23 +219,22 @@ async function boot() {
   const { defaultSceneId, scenes } = await fetchJson("./scene-plans.json", "scene plans");
 
   const plans = Object.values(scenes);
-  const allGraphics = Object.assign({}, ...plans.map(plan => plan.graphics ?? {}));
-  const allEntities = plans.flatMap(plan => plan.entities);
   const allTilemaps = plans.flatMap(plan => plan.tilemaps);
 
-  const sourcePaths = collectSourcePaths(plans, allGraphics, allEntities, allTilemaps);
+  const sourcePaths = collectSourcePaths(plans);
   const imageSources = await loadImageSources(sourcePaths);
-  const spriteSheets = buildSpriteSheets(allGraphics, imageSources);
   const fallbackBounds = computeFallbackBounds(allTilemaps);
-  const getGraphic = createGraphicResolver(allGraphics, imageSources, spriteSheets);
 
   const engineRef = { current: null };
   const sceneMap = {};
   for (const [id, plan] of Object.entries(scenes)) {
+    const graphics = plan.graphics ?? {};
+    const spriteSheets = buildSpriteSheets(graphics, imageSources);
+    const getGraphic = createGraphicResolver(graphics, imageSources, spriteSheets);
     sceneMap[id] = buildScene(plan, fallbackBounds, getGraphic, engineRef);
   }
 
-  const engine = createEngine(undefined, sceneMap);
+  const engine = createEngine(sceneMap);
   engineRef.current = engine;
 
   if (!engineConfig.canvasElementId && engine.canvas) {

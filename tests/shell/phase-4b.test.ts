@@ -138,8 +138,18 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
     expect(compiledSnippets.some(source => source.includes('HeroController'))).toBe(true);
     expect(files['snippets/health_component.snippet.ts']).toBeDefined();
     expect(compiledSnippets.some(source => source.includes('HealthComponent'))).toBe(true);
-    expect(strFromU8(files['game.js']!)).toContain('snippets/hero_controller.snippet.ts');
-    expect(strFromU8(files['game.js']!)).toContain("fetch('./scene-plan.json')");
+    const game = strFromU8(files['game.js']!);
+    expect(game).toContain('snippets/hero_controller.snippet.ts');
+    expect(game).toContain('fetchJson("./scene-plan.json"');
+    expect(game).toContain('snippetModules[normalizeProjectPath(entity.snippetPath)]');
+    expect(game).toContain('snippetModules[normalizeProjectPath(componentSnippet.path)]');
+    expect(game).toContain('new ex.ImageSource(`./${normalizeProjectPath(path)}`)');
+    expect(game).toContain('createGraphicResolver(graphics, imageSources, spriteSheets)');
+    expect(game).toContain('createEngine(sceneMap)');
+    expect(game).not.toContain('createEngine(undefined, sceneMap)');
+    const engine = strFromU8(files['engine.js']!);
+    expect(engine).toContain('function createEngine(scenes)');
+    expect(engine).toContain('scenes: scenes');
   });
 
   it('allows entities to bind graphics recipes or legacy image paths', async () => {

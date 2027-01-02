@@ -233,8 +233,14 @@ export async function buildStandaloneZip(
   const compiledSnippets = compileSnippets(typescript, snippets, files);
 
   for (const entity of entities) {
-    if (entity.snippetPath && !compiledSnippets.pathMap.has(normalizeSnippetPath(entity.snippetPath))) {
-      throw new Error(`Cannot export: snippet "${entity.snippetPath}" was not compiled.`);
+    const snippetPaths = [
+      ...(entity.snippetPath ? [entity.snippetPath] : []),
+      ...Object.values(entity.componentSnippets ?? {}).map(componentSnippet => componentSnippet.path),
+    ];
+    for (const snippetPath of snippetPaths) {
+      if (!compiledSnippets.pathMap.has(normalizeSnippetPath(snippetPath))) {
+        throw new Error(`Cannot export: snippet "${snippetPath}" was not compiled.`);
+      }
     }
   }
 
