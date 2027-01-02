@@ -1,10 +1,21 @@
 import * as ex from "./runtime/excalibur.min.js";
 import { createEngine } from "./engine.js";
 /* COMPFIRST_SNIPPET_IMPORTS */
+/* COMPFIRST_SYSTEM_IMPORTS */
 
 const snippetModules = {
   /* COMPFIRST_SNIPPET_MAP */
 };
+
+const sceneSystemModules = {
+  /* COMPFIRST_SYSTEM_MAP */
+};
+
+function reportSystemError(error) {
+  console.error(error);
+  const errorEl = document.querySelector("#error");
+  if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+}
 
 function normalizeProjectPath(rawPath) {
   const resolved = [];
@@ -210,6 +221,7 @@ function buildScene(plan, fallbackBounds, getGraphic, engineRef) {
     scene.add(actor);
   }
 
+  sceneSystemModules[plan.sceneId]?.registerSystems(scene, reportSystemError);
   return scene;
 }
 

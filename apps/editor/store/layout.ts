@@ -20,6 +20,7 @@ export const TAB_LABELS: Readonly<Record<EditorTabId, string>> = {
   assets: "Assets",
   script: "Script",
   components: "Components",
+  systems: "Systems",
   inputMap: "Input Map",
   engine: "Engine",
 };
@@ -243,6 +244,7 @@ export function resolveIssueTargetTab(diagnostics: readonly Diagnostic[]): Edito
   const first = sorted[0]!;
 
   if (first.code.startsWith("SNIPPET_")) return "script";
+  if (first.recipeId?.startsWith("system:")) return "systems";
   if (
     first.code.startsWith("CAMERA_") ||
     first.code.startsWith("SCENE_") ||

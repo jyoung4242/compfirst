@@ -1,4 +1,2 @@
-- set new defaults
 - electron build then persistence
 - snippets testing
-- define systems composer

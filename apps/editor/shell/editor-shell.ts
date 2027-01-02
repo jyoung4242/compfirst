@@ -138,6 +138,11 @@ export class EditorShell extends LitElement {
       background: rgba(255, 255, 255, 0.05);
     }
 
+    .tree-item.active {
+      background: rgba(91, 157, 255, 0.14);
+      color: #b7d4ff;
+    }
+
     .tree-kind {
       font-size: 10px;
       color: var(--text-dim);
@@ -349,6 +354,14 @@ export class EditorShell extends LitElement {
     }
   }
 
+  private handleSystemCreate(): void {
+    try {
+      this.store.createSystem("NewSystem");
+    } catch (error) {
+      this.store.setGuardrailMessage(`Could not create system: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /**
    * Component Composer reports an edited recipe.
    * Convert the complete recipe into the draft expected by the store.
@@ -504,6 +517,18 @@ export class EditorShell extends LitElement {
                 ? html`<tilemap-object-tree .store=${this.store}></tilemap-object-tree>`
                 : activeTab === "components"
                   ? html`<entity-object-tree .store=${this.store} .view=${"components"}></entity-object-tree>`
+                  : activeTab === "systems"
+                    ? html`
+                        <div class="section-title">System Recipes · ${this.store.project.registry.list("system").length}</div>
+                        <button class="tree-item" @click=${this.handleSystemCreate}>+ New System</button>
+                        ${this.store.project.registry.list("system").map(recipe => html`
+                          <button class="tree-item ${this.store.project.activeSystemId === recipe.id ? "active" : ""}"
+                            data-system-select=${recipe.id} @click=${() => this.store.setActiveSystem(recipe.id)}>
+                            <span>${recipe.name}${this.store.project.dirtyRecipeIds.includes(recipe.id) ? " *" : ""}</span>
+                            <span class="tree-kind">${recipe.kind}</span>
+                          </button>
+                        `)}
+                      `
                   : activeTab === "graphics"
                     ? graphics.length === 0
                       ? html`<p>No graphics recipes yet.</p>`
@@ -630,6 +655,7 @@ export class EditorShell extends LitElement {
 
     const dirtyCount =
       this.store.project.dirtyRecipeIds.length +
+      this.store.project.deletedRecipePaths.length +
       this.store.project.dirtySnippetPaths.length +
       Number(this.store.project.dirtyEngineConfig);
 
@@ -683,6 +709,7 @@ export class EditorShell extends LitElement {
             .activeTab=${activeTab}
             .store=${this.store}
             .component=${this.store.project.activeComponentId ? (this.store.getComponentRaw(this.store.project.activeComponentId) ?? null) : null}
+            .system=${this.store.project.activeSystemId ? (this.store.getSystemRaw(this.store.project.activeSystemId) ?? null) : null}
             .inputMapConfig=${this.inputMapConfig}
             .engineConfig=${this.store.project.engineConfig}
             .engineConfigDirty=${this.store.project.dirtyEngineConfig}

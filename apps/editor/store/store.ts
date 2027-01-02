@@ -15,6 +15,7 @@ import {
   validateRecipe,
   verifySnippet,
   generateComponentSnippet,
+  generateSystemHookSnippet,
   syncGeneratedComponentProperties,
   type Diagnostic,
   type DriftReport,
@@ -38,6 +39,9 @@ import {
   type SnippetRef,
   type ComponentRecipe,
   type ComponentDraft,
+  type CustomSystemRecipe,
+  type SystemDraft,
+  type SystemHook,
   type EngineConfigManifest,
 } from "@compfirst/core";
 import {
@@ -81,6 +85,7 @@ export interface ProjectSlice {
   activeEntityId: string | null;
   activeTileMapId: string | null;
   activeComponentId: string | null;
+  activeSystemId: string | null;
   activeGraphicsId: string | null;
   activeAssetPath: string | null;
   assetPaths: string[];
@@ -92,6 +97,7 @@ export interface ProjectSlice {
   activeSnippetPath: string | null;
   recipePaths: Record<string, string>;
   dirtyRecipeIds: string[];
+  deletedRecipePaths: string[];
   snippetBuffers: Record<string, string>;
   snippetBaselines: Record<string, string | null>;
   dirtySnippetPaths: string[];
@@ -104,6 +110,7 @@ export interface LinkedSnippet {
   className?: string;
   entityIds: string[];
   componentIds?: string[];
+  systemIds?: string[];
 }
 
 const CLASS_NAME_RESERVED_WORDS = new Set([
@@ -207,6 +214,15 @@ function getEntitySnippetClassName(entity: EntityRecipe): string {
   return safeBase.endsWith("Controller") ? safeBase : `${safeBase}Controller`;
 }
 
+function getSystemSlug(name: string): string {
+  return name
+    .replace(/System$/, "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .replace(/^[_\-.]+|[_\-.]+$/g, "") || "custom_system";
+}
+
 /**
  * Single typed store facade (`§5.1`). Panels subscribe strictly to the slice
  * they read — no global pub/sub event bus.
@@ -241,6 +257,7 @@ export class EditorStore {
       activeGraphicsId: null,
       activeAssetPath: null,
       activeComponentId: null,
+      activeSystemId: null,
       assetPaths: [],
       activeTileLayerId: null,
       activeIntGridKey: "solid",
@@ -250,6 +267,7 @@ export class EditorStore {
       activeSnippetPath: null,
       recipePaths: {},
       dirtyRecipeIds: [],
+      deletedRecipePaths: [],
       snippetBuffers: {},
       snippetBaselines: {},
       dirtySnippetPaths: [],
@@ -414,7 +432,6 @@ export class EditorStore {
       if (!this.projectState.registry.has(recipeId) && !usedPaths.has(recipePath)) break;
       suffix += 1;
     }
-
     const validated = validateRecipe({
       schemaVersion: 1,
       id: recipeId,
@@ -436,6 +453,52 @@ export class EditorStore {
     this.markRecipeDirty(recipeId, true);
     this.revalidateRegistryDiagnostics();
     this.setActiveEntity(recipeId);
+    return recipeId;
+  }
+
+  /** Registers an empty tilemap, marks it unsaved and makes it active. */
+  createTileMap(rawName: string): string {
+    const name = rawName.trim();
+    if (!name) throw new Error("TileMap name cannot be empty.");
+    const baseSlug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9_.-]+/g, "_")
+        .replace(/^[_\-.]+|[_\-.]+$/g, "") || "tilemap";
+    const usedPaths = new Set(Object.values(this.projectState.recipePaths));
+    let suffix = 1;
+    let recipeId: string;
+    let recipePath: string;
+    while (true) {
+      const slug = suffix === 1 ? baseSlug : `${baseSlug}_${suffix}`;
+      recipeId = `tilemap:${slug}`;
+      recipePath = normalizeRecipePath(`recipes/tilemaps/${slug}.recipe.json`);
+      if (!this.projectState.registry.has(recipeId) && !usedPaths.has(recipePath)) break;
+      suffix += 1;
+    }
+
+    const validated = validateRecipe({
+      schemaVersion: 1,
+      id: recipeId,
+      kind: "tilemap",
+      name,
+      metrics: { tileWidth: 16, tileHeight: 16, columns: 10, rows: 8 },
+      layers: [{ id: "ground", name: "Ground", zIndex: 0, visible: true, cells: new Array<number>(80).fill(-1) }],
+    });
+    if (!validated.ok || !validated.data) {
+      throw new Error(`Cannot create tilemap recipe "${recipeId}": it failed validation.`);
+    }
+    const registered = this.projectState.registry.register(validated.data);
+    if (!registered.ok) {
+      throw new Error(registered.diagnostics[0]?.message ?? `Cannot create tilemap recipe "${recipeId}".`);
+    }
+    this.projectState = {
+      ...this.projectState,
+      recipePaths: { ...this.projectState.recipePaths, [recipeId]: recipePath },
+    };
+    this.markRecipeDirty(recipeId, true);
+    this.revalidateRegistryDiagnostics();
+    this.setActiveTileMap(recipeId);
     return recipeId;
   }
 
@@ -683,6 +746,205 @@ export class EditorStore {
   getComponentRaw(componentId: string): ComponentRecipe | undefined {
     const recipe = this.projectState.registry.get(componentId);
     return recipe?.kind === "component" ? recipe : undefined;
+  }
+
+  createSystem(rawName: string): string {
+    const baseName = rawName.trim();
+    let name = baseName;
+    if (!/^[A-Z][A-Za-z0-9]*System$/.test(name)) {
+      throw new Error("System name must be PascalCase and end in System.");
+    }
+    let nameSuffix = 2;
+    while (this.projectState.registry.list("system").some(recipe => recipe.name === name)) {
+      name = `${baseName.replace(/System$/, "")}${nameSuffix}System`;
+      nameSuffix += 1;
+    }
+    const baseSlug = getSystemSlug(name);
+    const assignedSceneId = this.projectState.activeSceneId ?? this.getDefaultSceneId();
+    const usedPaths = new Set(Object.values(this.projectState.recipePaths));
+    let suffix = 1;
+    let recipeId: string;
+    let recipePath: string;
+    while (true) {
+      const slug = suffix === 1 ? baseSlug : `${baseSlug}_${suffix}`;
+      recipeId = `system:${slug}`;
+      recipePath = normalizeRecipePath(`recipes/systems/${slug}.recipe.json`);
+      if (!this.projectState.registry.has(recipeId) && !usedPaths.has(recipePath)) break;
+      suffix += 1;
+    }
+    this.projectState = {
+      ...this.projectState,
+      deletedRecipePaths: this.projectState.deletedRecipePaths.filter(path => path !== recipePath),
+    };
+
+    const validated = validateRecipe({
+      schemaVersion: 1,
+      id: recipeId,
+      kind: "system",
+      name,
+      systemType: "update",
+      priority: 0,
+      enabledByDefault: true,
+      query: { all: [] },
+      properties: [],
+      propertyValues: {},
+      hooks: [],
+      sceneAssignments: assignedSceneId ? [assignedSceneId] : [],
+    });
+    if (!validated.ok || !validated.data) {
+      throw new Error(validated.diagnostics[0]?.message ?? `Cannot create system recipe "${recipeId}".`);
+    }
+    const registered = this.projectState.registry.register(validated.data);
+    if (!registered.ok) throw new Error(registered.diagnostics[0]?.message ?? `Cannot create system recipe "${recipeId}".`);
+    this.projectState = {
+      ...this.projectState,
+      recipePaths: { ...this.projectState.recipePaths, [recipeId]: recipePath },
+    };
+    this.markRecipeDirty(recipeId, true);
+    this.revalidateRegistryDiagnostics();
+    this.setActiveSystem(recipeId);
+    return recipeId;
+  }
+
+  duplicateSystem(systemId: string): string {
+    const source = this.getSystemRaw(systemId);
+    if (!source) throw new Error(`Cannot duplicate unknown system "${systemId}".`);
+    const baseName = source.name.replace(/System$/, "");
+    let suffix = 2;
+    let name = `${baseName}CopySystem`;
+    while (this.projectState.registry.list("system").some(recipe => recipe.name === name)) {
+      name = `${baseName}Copy${suffix}System`;
+      suffix += 1;
+    }
+    const slug = getSystemSlug(name);
+    const path = normalizeRecipePath(`recipes/systems/${slug}.recipe.json`);
+    this.projectState = {
+      ...this.projectState,
+      deletedRecipePaths: this.projectState.deletedRecipePaths.filter(item => item !== path),
+    };
+    const recipe = structuredClone(source);
+    recipe.id = `system:${slug}`;
+    recipe.name = name;
+    recipe.schemaVersion = 1;
+    const result = this.projectState.registry.register(recipe);
+    if (!result.ok) throw new Error(result.diagnostics[0]?.message ?? `Cannot duplicate system "${systemId}".`);
+    this.projectState = {
+      ...this.projectState,
+      recipePaths: { ...this.projectState.recipePaths, [recipe.id]: path },
+    };
+    this.markRecipeDirty(recipe.id, true);
+    this.revalidateRegistryDiagnostics();
+    this.setActiveSystem(recipe.id);
+    return recipe.id;
+  }
+
+  updateSystem(systemId: string, draft: SystemDraft): boolean {
+    const current = this.getSystemRaw(systemId);
+    if (!current) return false;
+    const name = draft.name.trim();
+    if (!/^[A-Z][A-Za-z0-9]*System$/.test(name)) {
+      throw new Error("System name must be PascalCase and end in System.");
+    }
+    const nextId = `system:${getSystemSlug(name)}`;
+    if (nextId !== systemId && this.projectState.registry.has(nextId)) {
+      throw new Error(`Cannot rename system "${systemId}": "${nextId}" already exists.`);
+    }
+    const validation = validateRecipe({ ...draft, schemaVersion: 1, id: nextId, kind: "system", name });
+    if (!validation.ok || !validation.data) {
+      throw new Error(validation.diagnostics[0]?.message ?? `Cannot update system "${nextId}".`);
+    }
+    const result = this.projectState.registry.register(validation.data, { allowOverwrite: nextId === systemId });
+    if (!result.ok) throw new Error(result.diagnostics[0]?.message ?? `Cannot update system "${nextId}".`);
+    const recipePaths = { ...this.projectState.recipePaths };
+    const dirtyRecipeIds = new Set(this.projectState.dirtyRecipeIds);
+    if (nextId !== systemId) {
+      this.projectState.registry.delete(systemId);
+      const oldPath = recipePaths[systemId];
+      delete recipePaths[systemId];
+      if (oldPath) recipePaths[nextId] = oldPath;
+      dirtyRecipeIds.delete(systemId);
+    }
+    dirtyRecipeIds.add(nextId);
+    this.projectState = {
+      ...this.projectState,
+      recipePaths,
+      dirtyRecipeIds: [...dirtyRecipeIds].sort((a, b) => a.localeCompare(b)),
+      activeSystemId: this.projectState.activeSystemId === systemId ? nextId : this.projectState.activeSystemId,
+    };
+    this.revalidateRegistryDiagnostics();
+    this.emit("project");
+    return true;
+  }
+
+  setActiveSystem(systemId: string | null): void {
+    if (this.projectState.activeSystemId === systemId) return;
+    this.projectState = { ...this.projectState, activeSystemId: systemId };
+    this.emit("project");
+  }
+
+  getSystemRaw(systemId: string): CustomSystemRecipe | undefined {
+    const recipe = this.projectState.registry.get(systemId);
+    return recipe?.kind === "system" ? recipe : undefined;
+  }
+
+  deleteSystem(systemId: string): boolean {
+    const system = this.getSystemRaw(systemId);
+    if (!system) return false;
+    const recipePaths = { ...this.projectState.recipePaths };
+    const path = recipePaths[systemId];
+    delete recipePaths[systemId];
+    const dirtyRecipeIds = this.projectState.dirtyRecipeIds.filter(id => id !== systemId);
+    const deletedRecipePaths = path
+      ? [...new Set([...this.projectState.deletedRecipePaths, path])].sort((a, b) => a.localeCompare(b))
+      : this.projectState.deletedRecipePaths;
+    this.projectState.registry.delete(systemId);
+    const remaining = this.projectState.registry.list("system");
+    this.projectState = {
+      ...this.projectState,
+      recipePaths,
+      dirtyRecipeIds,
+      deletedRecipePaths,
+      activeSystemId: this.projectState.activeSystemId === systemId ? (remaining[0]?.id ?? null) : this.projectState.activeSystemId,
+    };
+    this.revalidateRegistryDiagnostics();
+    this.emit("project");
+    return true;
+  }
+
+  async createSnippetForSystemHook(systemId: string, hook: SystemHook): Promise<string> {
+    if (!this.adapter) throw new Error("Cannot create a system hook snippet without a project filesystem adapter.");
+    const system = this.getSystemRaw(systemId);
+    if (!system) throw new Error(`Cannot create a snippet for unknown system "${systemId}".`);
+    const existing = system.hooks.find(binding => binding.hook === hook);
+    if (existing) throw new Error(`System "${systemId}" already has a "${hook}" hook binding.`);
+    const linkedPaths = new Set(this.getLinkedSnippets().map(snippet => snippet.path));
+    const slug = getSystemSlug(system.name);
+    let suffix = 1;
+    let path: string;
+    while (true) {
+      const stem = suffix === 1 ? `${slug}.${hook}` : `${slug}_${suffix}.${hook}`;
+      const candidate = normalizeSnippetPath(`snippets/${stem}.snippet.ts`);
+      if (
+        !linkedPaths.has(candidate) &&
+        this.projectState.snippetBuffers[candidate] === undefined &&
+        (await this.adapter.readSnippet(candidate)) === null
+      ) {
+        path = candidate;
+        break;
+      }
+      suffix += 1;
+    }
+    const updated = structuredClone(system);
+    updated.hooks.push({ hook, snippetId: path, enabled: true });
+    if (!this.updateSystem(systemId, updated)) throw new Error(`Could not attach "${hook}" hook to "${systemId}".`);
+    const content = generateSystemHookSnippet(hook);
+    this.projectState = {
+      ...this.projectState,
+      snippetBaselines: { ...this.projectState.snippetBaselines, [path]: null },
+    };
+    this.setSnippetContent(path, content);
+    this.setActiveSnippetPath(path);
+    return path;
   }
 
   attachComponentToEntity(entityId: string, componentId: string): string | undefined {
@@ -1154,12 +1416,25 @@ export class EditorStore {
       linked.componentIds.push(recipe.id);
       byPath.set(path, linked);
     }
+    for (const recipe of this.projectState.registry.list("system")) {
+      if (recipe.kind !== "system") continue;
+      for (const binding of recipe.hooks) {
+        const path = normalizeSnippetPath(binding.snippetId);
+        const linked = byPath.get(path) ?? { path, entityIds: [] };
+        linked.systemIds ??= [];
+        linked.systemIds.push(recipe.id);
+        byPath.set(path, linked);
+      }
+    }
     return Array.from(byPath.values())
       .map(snippet => ({
         ...snippet,
         entityIds: snippet.entityIds.sort((a, b) => a.localeCompare(b)),
         ...(snippet.componentIds
           ? { componentIds: snippet.componentIds.sort((a, b) => a.localeCompare(b)) }
+          : {}),
+        ...(snippet.systemIds
+          ? { systemIds: snippet.systemIds.sort((a, b) => a.localeCompare(b)) }
           : {}),
       }))
       .sort((a, b) => a.path.localeCompare(b.path));
@@ -1930,6 +2205,7 @@ export class EditorStore {
     let firstTileLayerId: string | null = null;
     let firstGraphicsId: string | null = null;
     let firstComponentId: string | null = null;
+    let firstSystemId: string | null = null;
 
     for (const { path, recipe } of entries) {
       const res = registry.register(recipe, { allowOverwrite: true });
@@ -1952,6 +2228,9 @@ export class EditorStore {
         if (firstComponentId === null && res.data.kind === "component") {
           firstComponentId = res.data.id;
         }
+        if (firstSystemId === null && res.data.kind === "system") {
+          firstSystemId = res.data.id;
+        }
       }
     }
     const defaultSceneId = registry.list("scene").find(s => registry.getScene(s.id)?.isDefault)?.id ?? null;
@@ -1966,6 +2245,8 @@ export class EditorStore {
       activeTileLayerId: this.projectState.activeTileLayerId ?? firstTileLayerId,
       activeGraphicsId: this.projectState.activeGraphicsId ?? firstGraphicsId,
       activeComponentId: this.projectState.activeComponentId ?? firstComponentId,
+      activeSystemId: this.projectState.activeSystemId ?? firstSystemId,
+      deletedRecipePaths: [],
     };
     this.emit("project");
     this.setDiagnostics(diagnostics);
@@ -2030,7 +2311,7 @@ export class EditorStore {
   async saveAllDirty(): Promise<void> {
     const dirtySnippetPaths = [...this.projectState.dirtySnippetPaths];
     if (!this.adapter) {
-      if (dirtySnippetPaths.length > 0 || this.projectState.dirtyRecipeIds.length > 0 || this.projectState.dirtyEngineConfig) {
+      if (dirtySnippetPaths.length > 0 || this.projectState.dirtyRecipeIds.length > 0 || this.projectState.deletedRecipePaths.length > 0 || this.projectState.dirtyEngineConfig) {
         throw new Error("Cannot save project changes without a filesystem adapter.");
       }
       return;
@@ -2041,6 +2322,11 @@ export class EditorStore {
       : null;
     if (engineConfigSnapshot) {
       await this.adapter.writeEngineConfig(engineConfigSnapshot);
+    }
+
+    const recipePathsInUse = new Set(Object.values(this.projectState.recipePaths));
+    for (const path of this.projectState.deletedRecipePaths) {
+      if (!recipePathsInUse.has(path)) await this.adapter.deleteRecipe(path);
     }
 
     const snippetSnapshots = new Map<string, string>();
@@ -2084,6 +2370,7 @@ export class EditorStore {
           ? this.projectState.dirtyEngineConfig
           : JSON.stringify(this.projectState.engineConfig) !== JSON.stringify(engineConfigSnapshot),
       dirtyRecipeIds: Array.from(dirtyRecipes).sort((a, b) => a.localeCompare(b)),
+      deletedRecipePaths: [],
       dirtySnippetPaths: Array.from(dirtySnippets).sort((a, b) => a.localeCompare(b)),
       snippetBaselines,
     };

@@ -3,8 +3,10 @@ import {
   isGraphicsRecipe,
   isSceneRecipe,
   isTileMapRecipe,
+  isCustomSystemRecipe,
   validateRecipe,
   type ComponentDef,
+  type CustomSystemRecipe,
   type EntityRecipe,
   type GraphicsRecipe,
   type Recipe,
@@ -103,6 +105,11 @@ export class RecipeRegistry {
   getGraphics(id: string): GraphicsRecipe | undefined {
     const recipe = this.recipes.get(id);
     return recipe && isGraphicsRecipe(recipe) ? recipe : undefined;
+  }
+
+  getSystem(id: string): CustomSystemRecipe | undefined {
+    const recipe = this.recipes.get(id);
+    return recipe && isCustomSystemRecipe(recipe) ? recipe : undefined;
   }
 
   has(id: string): boolean {
@@ -231,6 +238,9 @@ export class RecipeRegistry {
       if (isSceneRecipe(recipe)) {
         diagnostics.push(...this.validateScene(recipe));
       }
+      if (isCustomSystemRecipe(recipe)) {
+        diagnostics.push(...this.validateSystem(recipe));
+      }
 
       const kindHooks = this.kindValidators.get(recipe.kind);
       if (kindHooks) {
@@ -240,6 +250,80 @@ export class RecipeRegistry {
       }
     }
 
+    return diagnostics;
+  }
+
+  private validateSystem(system: CustomSystemRecipe): Diagnostic[] {
+    const diagnostics: Diagnostic[] = [];
+    if (system.query.all.length === 0) {
+      diagnostics.push({
+        code: "SYSTEM_QUERY_EMPTY",
+        severity: "warning",
+        message: `System "${system.name}" has no required component in query.all; Excalibur systems need at least one component.`,
+        recipeId: system.id,
+        path: "query.all",
+      });
+    }
+
+    for (const [group, refs] of Object.entries({
+      all: system.query.all,
+      any: system.query.any ?? [],
+      none: system.query.none ?? [],
+    })) {
+      for (const ref of refs) {
+        const found = this.recipes.get(ref);
+        const namedMatches = found?.kind === "component"
+          ? [found]
+          : this.list("component").filter(item => item.name === ref);
+        if (namedMatches.length === 0) {
+          diagnostics.push({
+            code: "SYSTEM_QUERY_MISSING_COMPONENT",
+            severity: "error",
+            message: `System "${system.name}" query.${group} references missing component "${ref}".`,
+            recipeId: system.id,
+            path: `query.${group}`,
+            relatedRef: ref,
+          });
+        } else if (namedMatches.length > 1) {
+          diagnostics.push({
+            code: "SYSTEM_QUERY_AMBIGUOUS_COMPONENT",
+            severity: "error",
+            message: `System "${system.name}" query.${group} uses ambiguous component name "${ref}"; use a component recipe ID.`,
+            recipeId: system.id,
+            path: `query.${group}`,
+            relatedRef: ref,
+          });
+        }
+      }
+    }
+
+    const scenes = new Set(this.list("scene").map(scene => scene.id));
+    for (const sceneId of system.sceneAssignments ?? []) {
+      if (!scenes.has(sceneId)) {
+        diagnostics.push({
+          code: "SYSTEM_MISSING_SCENE",
+          severity: "warning",
+          message: `System "${system.name}" is assigned to missing scene "${sceneId}".`,
+          recipeId: system.id,
+          path: "sceneAssignments",
+          relatedRef: sceneId,
+        });
+      }
+    }
+
+    const nameCollision = this.list("system").find(
+      item => item.id !== system.id && item.kind === "system" && item.name === system.name,
+    );
+    if (nameCollision) {
+      diagnostics.push({
+        code: "SYSTEM_DUPLICATE_NAME",
+        severity: "error",
+        message: `System name "${system.name}" is already used by "${nameCollision.id}".`,
+        recipeId: system.id,
+        path: "name",
+        relatedRef: nameCollision.id,
+      });
+    }
     return diagnostics;
   }
 

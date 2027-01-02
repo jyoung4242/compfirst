@@ -1,10 +1,11 @@
-export type RecipeKind = "entity" | "tilemap" | "scene" | "graphics" | "component" | "actor" | "screenelement";
+export type RecipeKind = "entity" | "tilemap" | "scene" | "graphics" | "component" | "system" | "actor" | "screenelement";
 
 export type EntityRecipeId = `entity:${string}`;
 export type TileMapRecipeId = `tilemap:${string}`;
 export type SceneRecipeId = `scene:${string}`;
 export type GraphicsRecipeId = `graphics:${string}`;
 export type ComponentRecipeId = `component:${string}`;
+export type SystemRecipeId = `system:${string}`;
 export type ActorRecipeId = `actor:${string}`;
 export type ScreenElementRecipeId = `screenelement:${string}`;
 
@@ -14,6 +15,7 @@ export type RecipeId =
   | SceneRecipeId
   | GraphicsRecipeId
   | ComponentRecipeId
+  | SystemRecipeId
   | ActorRecipeId
   | ScreenElementRecipeId;
 

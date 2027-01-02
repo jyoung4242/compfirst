@@ -39,7 +39,7 @@ describe('<editor-shell> integration & event contracts', () => {
     expect(el.shadowRoot!.querySelector('[data-dock="inspector"]')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-mode-host')).not.toBeNull();
     expect(el.shadowRoot!.querySelector('editor-footer-nav')).not.toBeNull();
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(9);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(10);
     expect(tabBar.shadowRoot!.querySelector('[data-tab="inputMap"]')?.textContent).toContain('Input Map');
     expect(tabBar.shadowRoot!.querySelector('[data-tab="engine"]')?.textContent).toContain('Engine');
   });
@@ -53,7 +53,7 @@ describe('<editor-shell> integration & event contracts', () => {
     await flush(el);
 
     expect(el.store.layout.tabs.activeTab).toBe('script');
-    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(9);
+    expect(tabBar.shadowRoot!.querySelectorAll('[role="tab"]')).toHaveLength(10);
     expect(footer.shadowRoot!.querySelector('[data-testid="telemetry-spatial"]')).toBeNull();
 
     // Switch to graphics (spatial) -> spatial readout returns
@@ -304,7 +304,7 @@ describe('<editor-shell> integration & event contracts', () => {
     await flush(el);
     expect(el.shadowRoot!.querySelector('[data-dock="objectTree"]')).toBeNull();
 
-    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'inputMap', 'engine']) {
+    for (const id of ['entity', 'tilemap', 'graphics', 'assets', 'script', 'components', 'systems', 'inputMap', 'engine']) {
       (footer.shadowRoot!.querySelector(`[data-tab-toggle="${id}"]`) as HTMLButtonElement).click();
       await flush(el);
     }

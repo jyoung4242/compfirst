@@ -50,6 +50,23 @@ async function createExportStore() {
           expectedHash: hashSnippetContent('import { Component } from "excalibur";\nexport class HealthComponent extends Component {}\n'),
         },
       },
+      'recipes/systems/cooldown.recipe.json': {
+        schemaVersion: 1,
+        id: 'system:cooldown',
+        kind: 'system',
+        name: 'CooldownSystem',
+        systemType: 'update',
+        priority: 2,
+        enabledByDefault: true,
+        query: { all: ['component:health'] },
+        properties: [{ key: 'rate', label: 'Rate', type: 'number', defaultValue: 1 }],
+        propertyValues: { rate: 1 },
+        hooks: [
+          { hook: 'initialize', snippetId: 'snippets/cooldown.initialize.snippet.ts', enabled: true },
+          { hook: 'update', snippetId: 'snippets/cooldown.update.snippet.ts', enabled: true },
+        ],
+        sceneAssignments: ['scene:start'],
+      },
       'recipes/scenes/start.recipe.json': {
         schemaVersion: 1,
         id: 'scene:start',
@@ -62,6 +79,10 @@ async function createExportStore() {
       'snippets/hero_controller.snippet.ts': heroSnippet,
       'snippets/health_component.snippet.ts':
         'import { Component } from "excalibur";\nexport class HealthComponent extends Component {}\n',
+      'snippets/cooldown.initialize.snippet.ts':
+        'export function run(context: unknown): void { console.log("Initialize Running"); }\n',
+      'snippets/cooldown.update.snippet.ts':
+        'export function run(context: unknown): void { console.log("Update Running"); }\n',
     },
     assets: {
       'assets/images/hero.png': new Uint8Array([1, 2, 3, 4]),
@@ -143,6 +164,8 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
     expect(game).toContain('fetchJson("./scene-plan.json"');
     expect(game).toContain('snippetModules[normalizeProjectPath(entity.snippetPath)]');
     expect(game).toContain('snippetModules[normalizeProjectPath(componentSnippet.path)]');
+    expect(game).toContain('sceneSystemModules[plan.sceneId]?.registerSystems(scene, reportSystemError)');
+    expect(game).toContain('"scene:start": sceneSystems0');
     expect(game).toContain('new ex.ImageSource(`./${normalizeProjectPath(path)}`)');
     expect(game).toContain('createGraphicResolver(graphics, imageSources, spriteSheets)');
     expect(game).toContain('createEngine(sceneMap)');
@@ -150,6 +173,18 @@ describe('Phase 4B assets, graphics, and runtime export', () => {
     const engine = strFromU8(files['engine.js']!);
     expect(engine).toContain('function createEngine(scenes)');
     expect(engine).toContain('scenes: scenes');
+    const systemClassPath = Object.keys(files).find(path => path.startsWith('systems_compiled/'));
+    expect(systemClassPath).toBeDefined();
+    const systemClass = strFromU8(files[systemClassPath!]!);
+    expect(systemClass).toContain('SystemType.Update');
+    expect(systemClass).toContain('query({ components: { all: [Component0] } })');
+    expect(systemClass).toContain('guardSystemHook("update", runUpdate');
+    expect(systemClass).not.toContain('@compfirst/core');
+    const sceneSystemsPath = Object.keys(files).find(path => path.startsWith('scene_systems_compiled/'));
+    expect(sceneSystemsPath).toBeDefined();
+    const registration = strFromU8(files[sceneSystemsPath!]!);
+    expect(registration).toContain('scene.world.add(new CooldownSystem(scene.world, onDiagnostic))');
+    expect(Object.values(files).some(content => strFromU8(content).includes('console.log("Update Running")'))).toBe(true);
   });
 
   it('allows entities to bind graphics recipes or legacy image paths', async () => {

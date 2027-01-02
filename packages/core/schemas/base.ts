@@ -14,7 +14,7 @@ export const RectSchema = z.object({
   height: z.number().finite().positive(),
 });
 
-export const RecipeKindSchema = z.enum(["entity", "tilemap", "scene", "graphics", "component", "actor", "screenelement"]);
+export const RecipeKindSchema = z.enum(["entity", "tilemap", "scene", "graphics", "component", "system", "actor", "screenelement"]);
 
 export function createRecipeIdSchema<K extends RecipeKind>(kind: K) {
   return z
